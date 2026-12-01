@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.models.medicine import Medicine
 from app.models.batch import Batch
-from app.schemas.medicine import MedicineCreate, MedicineUpdate, BatchCreate
+from app.schemas.medicine import MedicineCreate, MedicineUpdate, BatchCreate, BatchUpdate
 
 
 class MedicineRepository:
@@ -47,6 +47,10 @@ class MedicineRepository:
         self.db.refresh(db_medicine)
         return db_medicine
 
+    def delete(self, db_medicine: Medicine) -> None:
+        self.db.delete(db_medicine)
+        self.db.commit()
+
     def get_batch(self, batch_id: int) -> Optional[Batch]:
         return self.db.get(Batch, batch_id)
 
@@ -74,3 +78,16 @@ class MedicineRepository:
         self.db.commit()
         self.db.refresh(db_batch)
         return db_batch
+
+    def update_batch(self, db_batch: Batch, batch_in: BatchUpdate) -> Batch:
+        update_data = batch_in.model_dump(exclude_unset=True)
+        for field, value in update_data.items():
+            setattr(db_batch, field, value)
+        self.db.commit()
+        self.db.refresh(db_batch)
+        return db_batch
+
+    def delete_batch(self, db_batch: Batch) -> None:
+        self.db.delete(db_batch)
+        self.db.commit()
+

@@ -1,5 +1,7 @@
+import csv
+import io
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.database.session import get_db
@@ -40,3 +42,51 @@ def list_audit_logs(
         }
         for log in logs
     ]
+
+
+@router.get("/export")
+def export_audit_logs_csv(
+    action: Optional[str] = None,
+    entity_type: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    stmt = select(AuditLog)
+    if action:
+        stmt = stmt.where(AuditLog.action == action)
+    if entity_type:
+        stmt = stmt.where(AuditLog.entity_type == entity_type)
+    stmt = stmt.order_by(AuditLog.timestamp.desc()).limit(1000)
+    logs = db.scalars(stmt).all()
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "Log ID",
+        "Timestamp",
+        "User ID",
+        "Action",
+        "Entity Type",
+        "Entity ID",
+        "IP Address",
+        "Details",
+    ])
+
+    for log in logs:
+        writer.writerow([
+            log.id,
+            log.timestamp.isoformat() if log.timestamp else "",
+            log.user_id or "",
+            log.action,
+            log.entity_type,
+            log.entity_id or "",
+            log.ip_address or "",
+            log.details or "",
+        ])
+
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=audit_logs_compliance.csv"},
+    )
+

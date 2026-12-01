@@ -50,3 +50,39 @@ def get_medicine(
     if not med:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Medicine not found")
     return med
+
+
+@router.put("/{medicine_id}", response_model=MedicineResponse)
+def update_medicine(
+    medicine_id: int,
+    med_in: MedicineUpdate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    repo = MedicineRepository(db)
+    med = repo.get(medicine_id)
+    if not med:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Medicine not found")
+    if med_in.code and med_in.code != med.code:
+        existing = repo.get_by_code(med_in.code)
+        if existing:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Medicine code '{med_in.code}' is already used by another medicine.",
+            )
+    return repo.update(med, med_in)
+
+
+@router.delete("/{medicine_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_medicine(
+    medicine_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    repo = MedicineRepository(db)
+    med = repo.get(medicine_id)
+    if not med:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Medicine not found")
+    repo.delete(med)
+    return None
+

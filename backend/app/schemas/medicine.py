@@ -68,3 +68,14 @@ class BatchResponse(BatchBase):
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class BatchUpdate(BaseModel):
+    batch_number: Optional[str] = None
+    expiry_date: Optional[date] = None
+    manufacturing_date: Optional[date] = None
+    quantity_initial: Optional[float] = None
+    quantity_remaining: Optional[float] = None
+    unit_cost_etb: Optional[float] = None
+    status: Optional[str] = None
+

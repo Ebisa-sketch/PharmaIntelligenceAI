@@ -23,8 +23,10 @@ class UserCreate(BaseModel):
     email: EmailStr
     password: str
     full_name: str
-    role_id: int
+    role_id: Optional[int] = None
+    role: Optional[str] = None
     facility_id: Optional[int] = None
+    is_active: bool = True
 
 
 class UserUpdate(BaseModel):

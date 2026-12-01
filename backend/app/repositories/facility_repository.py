@@ -48,3 +48,8 @@ class FacilityRepository:
         self.db.commit()
         self.db.refresh(db_facility)
         return db_facility
+
+    def delete(self, db_facility: Facility) -> None:
+        self.db.delete(db_facility)
+        self.db.commit()
+

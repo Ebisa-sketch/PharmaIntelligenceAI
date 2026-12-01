@@ -50,3 +50,39 @@ def get_facility(
     if not facility:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility not found")
     return facility
+
+
+@router.put("/{facility_id}", response_model=FacilityResponse)
+def update_facility(
+    facility_id: int,
+    facility_in: FacilityUpdate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    repo = FacilityRepository(db)
+    facility = repo.get(facility_id)
+    if not facility:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility not found")
+    if facility_in.code and facility_in.code != facility.code:
+        existing = repo.get_by_code(facility_in.code)
+        if existing:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Facility code '{facility_in.code}' is already used by another facility.",
+            )
+    return repo.update(facility, facility_in)
+
+
+@router.delete("/{facility_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_facility(
+    facility_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    repo = FacilityRepository(db)
+    facility = repo.get(facility_id)
+    if not facility:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility not found")
+    repo.delete(facility)
+    return None
+

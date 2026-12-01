@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.repositories.medicine_repository import MedicineRepository
-from app.schemas.medicine import BatchCreate, BatchResponse
+from app.schemas.medicine import BatchCreate, BatchResponse, BatchUpdate
 from app.api.dependencies import get_current_user, check_facility_access
 from app.models.user import User
 
@@ -51,3 +51,36 @@ def get_batch(
     if not check_facility_access(current_user, batch.facility_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
     return batch
+
+
+@router.put("/{batch_id}", response_model=BatchResponse)
+def update_batch(
+    batch_id: int,
+    batch_in: BatchUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    repo = MedicineRepository(db)
+    batch = repo.get_batch(batch_id)
+    if not batch:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+    if not check_facility_access(current_user, batch.facility_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    return repo.update_batch(batch, batch_in)
+
+
+@router.delete("/{batch_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_batch(
+    batch_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    repo = MedicineRepository(db)
+    batch = repo.get_batch(batch_id)
+    if not batch:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+    if not check_facility_access(current_user, batch.facility_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    repo.delete_batch(batch)
+    return None
+

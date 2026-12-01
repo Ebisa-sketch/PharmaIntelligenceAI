@@ -2,7 +2,7 @@
 from app.schemas.auth import Token, TokenPayload, LoginRequest, PasswordResetRequest
 from app.schemas.user import UserBase, UserCreate, UserUpdate, UserResponse, RoleResponse
 from app.schemas.facility import FacilityBase, FacilityCreate, FacilityUpdate, FacilityResponse
-from app.schemas.medicine import MedicineBase, MedicineCreate, MedicineUpdate, MedicineResponse, BatchBase, BatchCreate, BatchResponse
+from app.schemas.medicine import MedicineBase, MedicineCreate, MedicineUpdate, MedicineResponse, BatchBase, BatchCreate, BatchUpdate, BatchResponse
 from app.schemas.inventory import InventoryBase, InventoryUpdate, InventoryResponse, TransactionCreate, TransactionResponse
 from app.schemas.forecasting import ForecastRequest, ForecastResponse, StockoutRiskResponse, ExpiryRiskResponse
 from app.schemas.recommendation import RedistributionRequest, RedistributionStatusUpdate, RedistributionOptimizationRun, RedistributionResponse
@@ -29,6 +29,7 @@ __all__ = [
     "MedicineResponse",
     "BatchBase",
     "BatchCreate",
+    "BatchUpdate",
     "BatchResponse",
     "InventoryBase",
     "InventoryUpdate",
