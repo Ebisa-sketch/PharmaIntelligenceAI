@@ -200,6 +200,24 @@ export interface ModelComparisonResponse {
   best_model: string;
 }
 
+export interface DecensoringPeriodItem {
+  observed_consumption: number;
+  stockout_days: number;
+  operational_days: number;
+  in_stock_ratio: number;
+  adjusted_consumption: number;
+  classification: string;
+}
+
+export interface DecensoringAnalysisResponse {
+  facility_id: number;
+  facility_name: string;
+  medicine_id: number;
+  medicine_name: string;
+  periods_analyzed: number;
+  series: DecensoringPeriodItem[];
+}
+
 export interface StockoutRiskItem {
   id?: number;
   facility_id: number;

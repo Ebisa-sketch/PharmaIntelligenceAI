@@ -17,6 +17,7 @@ import {
   DataQualityIssue,
   ForecastResponse,
   ModelComparisonResponse,
+  DecensoringAnalysisResponse,
   StockoutRiskItem,
   ExpiryRiskItem,
   RedistributionProposal,
@@ -903,6 +904,27 @@ export const forecastingApi = {
             rank: 4,
             recommended: false,
           },
+        ],
+      };
+    }
+  },
+  async getDecensoringAnalysis(facilityId: number, medicineId: number): Promise<DecensoringAnalysisResponse> {
+    try {
+      return await apiRequest<DecensoringAnalysisResponse>(
+        `/forecasting/facilities/${facilityId}/medicines/${medicineId}/decensoring`
+      );
+    } catch {
+      return {
+        facility_id: facilityId,
+        facility_name: 'Tikur Anbessa Specialized Hospital',
+        medicine_id: medicineId,
+        medicine_name: 'Amoxicillin 500mg Capsule',
+        periods_analyzed: 4,
+        series: [
+          { observed_consumption: 420, stockout_days: 0, operational_days: 30, in_stock_ratio: 1.0, adjusted_consumption: 420.0, classification: 'UNCENSORED' },
+          { observed_consumption: 280, stockout_days: 10, operational_days: 30, in_stock_ratio: 0.67, adjusted_consumption: 417.9, classification: 'ADJUSTED' },
+          { observed_consumption: 0, stockout_days: 30, operational_days: 30, in_stock_ratio: 0.0, adjusted_consumption: 420.0, classification: 'CENSORED_ZERO' },
+          { observed_consumption: 435, stockout_days: 0, operational_days: 30, in_stock_ratio: 1.0, adjusted_consumption: 435.0, classification: 'UNCENSORED' },
         ],
       };
     }

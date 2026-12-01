@@ -44,6 +44,7 @@ export default function UsersPage() {
   const [newFacilityId, setNewFacilityId] = useState<number>(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     async function loadData() {
@@ -65,6 +66,7 @@ export default function UsersPage() {
 
   const handleToggleUserStatus = async (user: User) => {
     setActionSuccess(null);
+    setActionError(null);
     try {
       if (user.is_active) {
         await usersApi.delete(user.id);
@@ -76,7 +78,7 @@ export default function UsersPage() {
         setActionSuccess(`Account for ${user.full_name} reactivated.`);
       }
     } catch (err: any) {
-      alert(`Status update failed: ${err.message}`);
+      setActionError(err.message || 'Status update failed.');
     }
   };
 
@@ -84,6 +86,7 @@ export default function UsersPage() {
     e.preventDefault();
     setIsSubmitting(true);
     setActionSuccess(null);
+    setActionError(null);
     try {
       const selectedFac = facilities.find((f) => f.id === newFacilityId);
       const created = await usersApi.create({
@@ -106,7 +109,7 @@ export default function UsersPage() {
       setNewEmail('');
       setNewPassword('');
     } catch (err: any) {
-      alert(`User creation failed: ${err.message}`);
+      setActionError(err.message || 'User creation failed.');
     } finally {
       setIsSubmitting(false);
     }
@@ -176,6 +179,13 @@ export default function UsersPage() {
         <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2 shadow-2xs">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span>{actionSuccess}</span>
+        </div>
+      )}
+
+      {actionError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2 shadow-2xs">
+          <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>{actionError}</span>
         </div>
       )}
 

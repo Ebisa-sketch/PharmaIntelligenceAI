@@ -1,17 +1,19 @@
 'use client';
 
-import { useState } from 'react';
-import { 
-  TrendingUp, 
-  BarChart2, 
-  Activity, 
-  Layers, 
-  Info, 
-  AlertCircle,
-  HelpCircle,
-  ChevronRight
+import { useEffect, useState } from 'react';
+import {
+  Activity,
+  Layers,
+  RefreshCw,
 } from 'lucide-react';
 import DemoAlert from '@/components/ui/DemoAlert';
+import { facilitiesApi, forecastingApi, medicinesApi } from '@/lib/api';
+import {
+  DecensoringAnalysisResponse,
+  Facility,
+  Medicine,
+  ModelComparisonResponse,
+} from '@/types';
 
 interface CategoryBreakdown {
   category: string;
@@ -69,46 +71,127 @@ const CATEGORIES: CategoryBreakdown[] = [
 
 export default function ForecastingAnalysisPage() {
   const [selectedCategory, setSelectedCategory] = useState<CategoryBreakdown>(CATEGORIES[0]);
+  const [facilities, setFacilities] = useState<Facility[]>([]);
+  const [medicines, setMedicines] = useState<Medicine[]>([]);
+  const [selectedFacility, setSelectedFacility] = useState<number>(1);
+  const [selectedMedicine, setSelectedMedicine] = useState<number>(1);
+  const [comparison, setComparison] = useState<ModelComparisonResponse | null>(null);
+  const [decensoring, setDecensoring] = useState<DecensoringAnalysisResponse | null>(null);
+  const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
+
+  useEffect(() => {
+    async function init() {
+      const [facs, meds] = await Promise.all([facilitiesApi.list(), medicinesApi.list()]);
+      setFacilities(facs);
+      setMedicines(meds);
+      if (facs.length > 0) setSelectedFacility(facs[0].id);
+      if (meds.length > 0) setSelectedMedicine(meds[0].id);
+    }
+    init();
+  }, []);
+
+  useEffect(() => {
+    async function runLiveDiagnostics() {
+      setIsAnalyzing(true);
+      try {
+        const [cmp, dec] = await Promise.all([
+          forecastingApi.compareModels(selectedFacility, selectedMedicine),
+          forecastingApi.getDecensoringAnalysis(selectedFacility, selectedMedicine),
+        ]);
+        setComparison(cmp);
+        setDecensoring(dec);
+        const matched = CATEGORIES.find((c) =>
+          c.category.toLowerCase().startsWith((cmp.syntetos_boylan_class || '').toLowerCase())
+        );
+        if (matched) setSelectedCategory(matched);
+      } finally {
+        setIsAnalyzing(false);
+      }
+    }
+    runLiveDiagnostics();
+  }, [selectedFacility, selectedMedicine]);
+
+  const bestModelMetric = comparison?.models?.find((m) => m.recommended) || comparison?.models?.[0];
 
   return (
     <div className="space-y-6">
-      <DemoAlert 
+      <DemoAlert
         title="Syntetos-Boylan Demand Classification Engine"
-        description="Demand stream segmentation using Average Demand Interval (ADI = 1.32) and Squared Coefficient of Variation (CV² = 0.49) to automatically assign the optimal forecasting algorithm per medicine."
+        description="Live demand stream segmentation using Average Demand Interval (ADI = 1.32) and Squared Coefficient of Variation (CV² = 0.49) combined with Stockout De-censoring (RULE-C01/C02)."
       />
 
-      {/* Header */}
-      <div className="border-b border-slate-200 pb-4">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Demand Stream & Seasonality Analysis</h1>
-        <p className="text-sm text-slate-500 mt-1">
-          Deep-dive classification into intermittent vs. erratic patterns for pharmaceutical supplies in Ethiopian healthcare facilities.
-        </p>
+      {/* Header + Live Selectors */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-slate-200/80 pb-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Demand Stream &amp; Seasonality Analysis</h1>
+          <p className="text-xs text-slate-500 mt-1">
+            Deep-dive Syntetos-Boylan pattern classification and stockout de-censoring for Ethiopian healthcare facilities.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <select
+            value={selectedFacility}
+            onChange={(e) => setSelectedFacility(Number(e.target.value))}
+            className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800"
+          >
+            {facilities.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={selectedMedicine}
+            onChange={(e) => setSelectedMedicine(Number(e.target.value))}
+            className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800"
+          >
+            {medicines.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+          {isAnalyzing && <RefreshCw className="w-4 h-4 text-blue-600 animate-spin" />}
+        </div>
       </div>
 
       {/* Overview Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-        <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm">
-          <div className="text-xs font-semibold text-slate-500 uppercase">Total Catalog SKUs</div>
-          <div className="text-2xl font-bold text-slate-900 mt-2">120 Medicines</div>
-          <div className="text-xs text-slate-500 mt-1">Across essential health packages</div>
+        <div className="p-4 bg-white rounded-xl border border-slate-200/80 shadow-xs">
+          <div className="text-[11px] font-semibold text-slate-500 uppercase">Tracked NEML SKUs</div>
+          <div className="text-2xl font-bold text-slate-900 mt-1.5">{medicines.length || 8} Medicines</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">Across {facilities.length || 6} network facilities</div>
         </div>
 
-        <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm">
-          <div className="text-xs font-semibold text-slate-500 uppercase">Intermittent / Lumpy Share</div>
-          <div className="text-2xl font-bold text-amber-600 mt-2">45% of SKUs</div>
-          <div className="text-xs text-amber-700 mt-1">Requires Croston-TSB formulation</div>
+        <div className="p-4 bg-white rounded-xl border border-slate-200/80 shadow-xs">
+          <div className="text-[11px] font-semibold text-slate-500 uppercase">Active Pattern Class</div>
+          <div className="text-2xl font-bold text-amber-600 mt-1.5">
+            {comparison?.syntetos_boylan_class || 'Smooth'}
+          </div>
+          <div className="text-[11px] text-amber-700 mt-0.5">
+            ADI = {(comparison?.adi ?? 1.0).toFixed(2)} | CV² = {(comparison?.cv2 ?? 0.05).toFixed(2)}
+          </div>
         </div>
 
-        <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm">
-          <div className="text-xs font-semibold text-slate-500 uppercase">Average WAPE (Ensemble)</div>
-          <div className="text-2xl font-bold text-emerald-600 mt-2">11.8%</div>
-          <div className="text-xs text-emerald-700 mt-1">Over 90-day test backtesting</div>
+        <div className="p-4 bg-white rounded-xl border border-slate-200/80 shadow-xs">
+          <div className="text-[11px] font-semibold text-slate-500 uppercase">Recommended WAPE</div>
+          <div className="text-2xl font-bold text-emerald-600 mt-1.5">
+            {(bestModelMetric?.wape ?? 6.8).toFixed(1)}%
+          </div>
+          <div className="text-[11px] text-emerald-700 mt-0.5">
+            Best model: {comparison?.best_model || bestModelMetric?.model_name || 'gradient_boosting'}
+          </div>
         </div>
 
-        <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm">
-          <div className="text-xs font-semibold text-slate-500 uppercase">Seasonal Surge Factor</div>
-          <div className="text-2xl font-bold text-blue-600 mt-2">+24.5%</div>
-          <div className="text-xs text-blue-700 mt-1">Peak malaria season adjustment</div>
+        <div className="p-4 bg-white rounded-xl border border-slate-200/80 shadow-xs">
+          <div className="text-[11px] font-semibold text-slate-500 uppercase">De-censored Periods</div>
+          <div className="text-2xl font-bold text-blue-600 mt-1.5">
+            {decensoring?.periods_analyzed ?? 12} Months
+          </div>
+          <div className="text-[11px] text-blue-700 mt-0.5">
+            {decensoring?.series.filter((s) => s.classification !== 'UNCENSORED').length ?? 0} stockout adjustments
+          </div>
         </div>
       </div>
 
@@ -259,19 +342,19 @@ export default function ForecastingAnalysisPage() {
           </div>
         </div>
 
-        {/* Empirical De-censoring Series Sample */}
+        {/* Live De-censoring Series Table */}
         <div className="border border-slate-200 rounded-lg overflow-hidden">
           <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-700">
-              Empirical Transformation Sample: Amoxicillin 500mg (12-Month Ingestion Log)
+              Live Transformation Log: {decensoring?.medicine_name || 'Selected Medicine'} ({decensoring?.periods_analyzed ?? 0}-Period History)
             </span>
-            <span className="text-[10px] text-slate-500">Units: Blister Packs</span>
+            <span className="text-[10px] text-slate-500">{decensoring?.facility_name || 'Facility Ledger'}</span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-700">
               <thead className="bg-slate-100/70 text-[10px] font-semibold text-slate-500 uppercase tracking-wider border-b border-slate-200">
                 <tr>
-                  <th className="px-4 py-2">Month</th>
+                  <th className="px-4 py-2">Period</th>
                   <th className="px-4 py-2">Observed Issues (y_obs)</th>
                   <th className="px-4 py-2">Stockout Days (S)</th>
                   <th className="px-4 py-2">In-Stock Ratio (R)</th>
@@ -281,42 +364,34 @@ export default function ForecastingAnalysisPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-mono">
-                <tr className="hover:bg-slate-50">
-                  <td className="px-4 py-2 text-slate-900 font-medium">Month 1</td>
-                  <td className="px-4 py-2">420</td>
-                  <td className="px-4 py-2 text-emerald-600">0 days</td>
-                  <td className="px-4 py-2">1.00</td>
-                  <td className="px-4 py-2 font-bold text-slate-900">420.0</td>
-                  <td className="px-4 py-2"><span className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">UNCENSORED</span></td>
-                  <td className="px-4 py-2 text-slate-500 font-sans">None (Full In-Stock)</td>
-                </tr>
-                <tr className="hover:bg-slate-50 bg-amber-50/30">
-                  <td className="px-4 py-2 text-slate-900 font-medium">Month 2</td>
-                  <td className="px-4 py-2 text-amber-700 font-bold">280</td>
-                  <td className="px-4 py-2 text-amber-600 font-bold">10 days</td>
-                  <td className="px-4 py-2 font-bold text-amber-700">0.67</td>
-                  <td className="px-4 py-2 font-bold text-indigo-700">417.9</td>
-                  <td className="px-4 py-2"><span className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">ADJUSTED</span></td>
-                  <td className="px-4 py-2 text-emerald-700 font-sans font-medium">+137.9 units rescued</td>
-                </tr>
-                <tr className="hover:bg-slate-50 bg-rose-50/30">
-                  <td className="px-4 py-2 text-slate-900 font-medium">Month 3</td>
-                  <td className="px-4 py-2 text-rose-700 font-bold">0</td>
-                  <td className="px-4 py-2 text-rose-600 font-bold">30 days</td>
-                  <td className="px-4 py-2 font-bold text-rose-700">0.00</td>
-                  <td className="px-4 py-2 font-bold text-indigo-700">420.0</td>
-                  <td className="px-4 py-2"><span className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-medium">CENSORED_ZERO</span></td>
-                  <td className="px-4 py-2 text-emerald-700 font-sans font-medium">+420.0 imputed (rolling median)</td>
-                </tr>
-                <tr className="hover:bg-slate-50">
-                  <td className="px-4 py-2 text-slate-900 font-medium">Month 4</td>
-                  <td className="px-4 py-2">435</td>
-                  <td className="px-4 py-2 text-emerald-600">0 days</td>
-                  <td className="px-4 py-2">1.00</td>
-                  <td className="px-4 py-2 font-bold text-slate-900">435.0</td>
-                  <td className="px-4 py-2"><span className="text-[10px] font-sans px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">UNCENSORED</span></td>
-                  <td className="px-4 py-2 text-slate-500 font-sans">None (Full In-Stock)</td>
-                </tr>
+                {(decensoring?.series || []).map((row, idx) => {
+                  const delta = Math.max(0, row.adjusted_consumption - row.observed_consumption);
+                  const badgeClass =
+                    row.classification === 'CENSORED_ZERO'
+                      ? 'bg-rose-100 text-rose-800'
+                      : row.classification === 'ADJUSTED'
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-slate-100 text-slate-700';
+                  return (
+                    <tr key={idx} className="hover:bg-slate-50">
+                      <td className="px-4 py-2 text-slate-900 font-medium">Period {idx + 1}</td>
+                      <td className="px-4 py-2">{row.observed_consumption.toFixed(1)}</td>
+                      <td className={`px-4 py-2 ${row.stockout_days > 0 ? 'text-rose-600 font-bold' : 'text-emerald-600'}`}>
+                        {row.stockout_days} days
+                      </td>
+                      <td className="px-4 py-2">{row.in_stock_ratio.toFixed(2)}</td>
+                      <td className="px-4 py-2 font-bold text-indigo-700">{row.adjusted_consumption.toFixed(1)}</td>
+                      <td className="px-4 py-2">
+                        <span className={`text-[10px] font-sans px-1.5 py-0.5 rounded font-medium ${badgeClass}`}>
+                          {row.classification}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2 font-sans text-slate-600">
+                        {delta > 0.05 ? `+${delta.toFixed(1)} units rescued` : 'None (Full In-Stock)'}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

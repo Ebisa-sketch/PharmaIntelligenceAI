@@ -79,96 +79,111 @@ export default function ReportsPage() {
 
       if (reportType.includes('Stockout')) {
         filename = `Stockout_Risk_Audit_${currentFacilityName.replace(/\s+/g, '_')}_${Date.now()}.csv`;
-        const risks = await stockoutApi.getFacilityRisks(selectedFacility);
-        const headers = [
-          'Facility',
-          'Medicine_Code',
-          'Medicine_Name',
-          'Classification',
-          'Current_Stock',
-          'Daily_Demand_Rate',
-          'Days_Of_Stock_Remaining',
-          'Lead_Time_Days',
-          'Stockout_Probability_Pct',
-          'Risk_Level',
-          'Clinical_Recommendation',
-        ];
-        const rows = risks.map((r) => [
-          `"${r.facility_name || currentFacilityName}"`,
-          `"${r.medicine_code}"`,
-          `"${r.medicine_name}"`,
-          `"${r.vital_classification}"`,
-          r.current_stock ?? 0,
-          (r.daily_demand_rate ?? 0).toFixed(2),
-          (r.days_of_stock_remaining ?? 0).toFixed(1),
-          r.lead_time_days ?? 25,
-          Math.round((r.stockout_probability ?? 0) * 100),
-          `"${r.risk_level}"`,
-          `"${(r.clinical_recommendation || '').replace(/"/g, '""')}"`,
-        ]);
-        csvContent = [headers.join(','), ...rows.map((row) => row.join(','))].join('\n');
+        try {
+          csvContent = await reportsApi.exportStockoutsCsv(selectedFacility);
+        } catch {
+          const risks = await stockoutApi.getFacilityRisks(selectedFacility);
+          const headers = [
+            'Facility',
+            'Medicine_Code',
+            'Medicine_Name',
+            'Classification',
+            'Current_Stock',
+            'Daily_Demand_Rate',
+            'Days_Of_Stock_Remaining',
+            'Lead_Time_Days',
+            'Stockout_Probability_Pct',
+            'Risk_Level',
+            'Clinical_Recommendation',
+          ];
+          const rows = risks.map((r) => [
+            `"${r.facility_name || currentFacilityName}"`,
+            `"${r.medicine_code}"`,
+            `"${r.medicine_name}"`,
+            `"${r.vital_classification}"`,
+            r.current_stock ?? 0,
+            (r.daily_demand_rate ?? 0).toFixed(2),
+            (r.days_of_stock_remaining ?? 0).toFixed(1),
+            r.lead_time_days ?? 25,
+            Math.round((r.stockout_probability ?? 0) * 100),
+            `"${r.risk_level}"`,
+            `"${(r.clinical_recommendation || '').replace(/"/g, '""')}"`,
+          ]);
+          csvContent = [headers.join(','), ...rows.map((row) => row.join(','))].join('\n');
+        }
       } else if (reportType.includes('Expiry') || reportType.includes('FEFO')) {
         filename = `FEFO_Expiry_Audit_${currentFacilityName.replace(/\s+/g, '_')}_${Date.now()}.csv`;
-        const expiryItems = await expiryApi.getFacilityRisks(selectedFacility);
-        const headers = [
-          'Facility',
-          'Medicine_Name',
-          'Batch_Number',
-          'Remaining_Quantity',
-          'Unit_Cost_ETB',
-          'Expiry_Date',
-          'Days_Until_Expiry',
-          'Projected_Unused_Stock',
-          'Value_At_Risk_ETB',
-          'Risk_Level',
-          'Action_Recommendation',
-        ];
-        const rows = expiryItems.map((e) => [
-          `"${e.facility_name || currentFacilityName}"`,
-          `"${e.medicine_name}"`,
-          `"${e.batch_number}"`,
-          e.current_quantity ?? 0,
-          (e.unit_cost ?? 0).toFixed(2),
-          `"${e.expiry_date}"`,
-          e.days_until_expiry ?? 0,
-          e.projected_unused_stock ?? 0,
-          (e.financial_value_at_risk_etb ?? 0).toFixed(2),
-          `"${e.risk_level}"`,
-          `"${(e.action_recommendation || '').replace(/"/g, '""')}"`,
-        ]);
-        csvContent = [headers.join(','), ...rows.map((row) => row.join(','))].join('\n');
+        try {
+          csvContent = await reportsApi.exportExpiriesCsv(selectedFacility);
+        } catch {
+          const expiryItems = await expiryApi.getFacilityRisks(selectedFacility);
+          const headers = [
+            'Facility',
+            'Medicine_Name',
+            'Batch_Number',
+            'Remaining_Quantity',
+            'Unit_Cost_ETB',
+            'Expiry_Date',
+            'Days_Until_Expiry',
+            'Projected_Unused_Stock',
+            'Value_At_Risk_ETB',
+            'Risk_Level',
+            'Action_Recommendation',
+          ];
+          const rows = expiryItems.map((e) => [
+            `"${e.facility_name || currentFacilityName}"`,
+            `"${e.medicine_name}"`,
+            `"${e.batch_number}"`,
+            e.current_quantity ?? 0,
+            (e.unit_cost ?? 0).toFixed(2),
+            `"${e.expiry_date}"`,
+            e.days_until_expiry ?? 0,
+            e.projected_unused_stock ?? 0,
+            (e.financial_value_at_risk_etb ?? 0).toFixed(2),
+            `"${e.risk_level}"`,
+            `"${(e.action_recommendation || '').replace(/"/g, '""')}"`,
+          ]);
+          csvContent = [headers.join(','), ...rows.map((row) => row.join(','))].join('\n');
+        }
       } else if (reportType.includes('Redistribution') || reportType.includes('Transfer')) {
         filename = `Lateral_Transfers_Ledger_${Date.now()}.csv`;
-        const transfers = await redistributionApi.listRecommendations(selectedFacility);
-        const headers = [
-          'Transfer_ID',
-          'Source_Facility',
-          'Target_Facility',
-          'Medicine_Code',
-          'Medicine_Name',
-          'Batch_Number',
-          'Transfer_Quantity',
-          'Distance_KM',
-          'Transport_Cost_ETB',
-          'Net_Value_Saved_ETB',
-          'Priority',
-          'Status',
-        ];
-        const rows = transfers.map((t) => [
-          `"ETH-TRF-${t.id}"`,
-          `"${t.source_facility_name}"`,
-          `"${t.target_facility_name}"`,
-          `"${t.medicine_code}"`,
-          `"${t.medicine_name}"`,
-          `"${t.batch_number}"`,
-          t.recommended_quantity ?? 0,
-          (t.distance_km ?? 0).toFixed(1),
-          (t.transport_cost_etb ?? 0).toFixed(2),
-          (t.net_value_saved_etb ?? 0).toFixed(2),
-          `"${t.priority}"`,
-          `"${t.status}"`,
-        ]);
-        csvContent = [headers.join(','), ...rows.map((row) => row.join(','))].join('\n');
+        try {
+          csvContent = await reportsApi.exportTransfersCsv();
+        } catch {
+          const transfers = await redistributionApi.listRecommendations(selectedFacility);
+          const headers = [
+            'Transfer_ID',
+            'Source_Facility',
+            'Target_Facility',
+            'Medicine_Code',
+            'Medicine_Name',
+            'Batch_Number',
+            'Transfer_Quantity',
+            'Distance_KM',
+            'Transport_Cost_ETB',
+            'Net_Value_Saved_ETB',
+            'Priority',
+            'Status',
+          ];
+          const rows = transfers.map((t) => [
+            `"ETH-TRF-${t.id}"`,
+            `"${t.source_facility_name}"`,
+            `"${t.target_facility_name}"`,
+            `"${t.medicine_code}"`,
+            `"${t.medicine_name}"`,
+            `"${t.batch_number}"`,
+            t.recommended_quantity ?? 0,
+            (t.distance_km ?? 0).toFixed(1),
+            (t.transport_cost_etb ?? 0).toFixed(2),
+            (t.net_value_saved_etb ?? 0).toFixed(2),
+            `"${t.priority}"`,
+            `"${t.status}"`,
+          ]);
+          csvContent = [headers.join(','), ...rows.map((row) => row.join(','))].join('\n');
+        }
+      } else if (reportType.includes('Inventory')) {
+        filename = `Facility_Inventory_Snapshot_${currentFacilityName.replace(/\s+/g, '_')}_${Date.now()}.csv`;
+        csvContent = await reportsApi.exportInventoryCsv(selectedFacility);
       } else {
         // DQI & Governance summary
         filename = `Data_Quality_Index_Audit_${Date.now()}.csv`;
@@ -270,7 +285,7 @@ export default function ReportsPage() {
             Executive audit summaries, regulatory compliance packages, and mathematical optimization metrics.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -278,6 +293,15 @@ export default function ReportsPage() {
           >
             <Printer className="w-3.5 h-3.5 mr-1.5 text-blue-600" />
             Executive Dossier
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={isExporting}
+            onClick={() => handleDownloadCSV('Inventory')}
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5 text-emerald-600" />
+            Inventory CSV
           </Button>
           <Button
             variant="primary"
