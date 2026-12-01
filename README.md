@@ -94,7 +94,7 @@ The web application provides 36 fully typed, production-ready routes:
 | **AI / ML** | Time-Series & Regression | scikit-learn 1.4, Statsmodels, Custom Croston-Syntetos-Boylan |
 | | Explainability (XAI) | TreeSHAP (Lundberg & Lee) Exact Game-Theoretic Attribution |
 | | Mathematical Optimization | Google OR-Tools 9.8, SCIP Backend, PuLP MILP Solver |
-| **Testing** | Backend Tests | Pytest (45/45 Unit, API, Integration, and Lifecycle Tests) |
+| **Testing** | Backend Tests | Pytest (59/59 Unit, API, Integration, and Lifecycle Tests) |
 | | Frontend Tests | Jest, React Testing Library, TypeScript Compiler (`tsc --noEmit`) |
 
 ---
@@ -159,7 +159,7 @@ Default demo credentials:
 The project features comprehensive end-to-end and unit testing pipelines:
 
 ```powershell
-# 1. Run all 47 Backend Tests (Security, AI Models, Optimization, End-to-End Clinical Flow)
+# 1. Run all 59 Backend Tests (Security, AI Models, Optimization, End-to-End Clinical Flow)
 cd backend
 ..\.venv\Scripts\pytest.exe tests -v
 
@@ -182,10 +182,10 @@ pnpm build
 
 Detailed academic specifications, software architecture, and research papers are available in the repository:
 - Master Research Blueprint: [`PharmaIntelligenceAI_README.md`](PharmaIntelligenceAI_README.md)
-- Software Requirements Specification (SRS): [`docs/04-software-requirements-specification.md`](docs/04-software-requirements-specification.md)
-- System Architecture Design: [`docs/05-system-architecture.md`](docs/05-system-architecture.md)
-- Database ERD & Schema Design: [`docs/06-database-design.md`](docs/06-database-design.md)
-- AI Experiment Plan & Baselines: [`docs/08-ai-experiment-plan.md`](docs/08-ai-experiment-plan.md)
+- Software Requirements Specification (SRS): [`docs/03-requirements/software-requirements-specification.md`](docs/03-requirements/software-requirements-specification.md)
+- System Architecture Design: [`docs/04-system-design/system-architecture.md`](docs/04-system-design/system-architecture.md)
+- Database ERD & Schema Design: [`docs/04-system-design/database-design.md`](docs/04-system-design/database-design.md)
+- AI Model Evaluation Plan: [`docs/06-ai-documentation/model-evaluation-plan.md`](docs/06-ai-documentation/model-evaluation-plan.md)
 - Research Log: [`research/research-log.md`](research/research-log.md)
 
 ---

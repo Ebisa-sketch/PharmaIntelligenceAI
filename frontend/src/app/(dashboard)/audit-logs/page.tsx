@@ -67,15 +67,23 @@ export default function AuditLogsPage() {
     currentPage * itemsPerPage
   );
 
-  const handleExportCSV = () => {
-    const headers = 'ID,Timestamp,User,Action,EntityType,EntityID,IPAddress\n';
-    const rows = filteredLogs
-      .map(
-        (l) =>
-          `"${l.id}","${l.timestamp}","${l.user_email || 'System'}","${l.action}","${l.entity_type}","${l.entity_id || ''}","${l.ip_address || ''}"`
-      )
-      .join('\n');
-    const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
+  const handleExportCSV = async () => {
+    let csvContent = '';
+    try {
+      const actionParam = selectedAction === 'All' ? undefined : selectedAction;
+      const entityParam = selectedEntity === 'All' ? undefined : selectedEntity;
+      csvContent = await auditLogsApi.exportCsv(actionParam, entityParam);
+    } catch {
+      const headers = 'ID,Timestamp,User,Action,EntityType,EntityID,IPAddress\n';
+      const rows = filteredLogs
+        .map(
+          (l) =>
+            `"${l.id}","${l.timestamp}","${l.user_email || 'System'}","${l.action}","${l.entity_type}","${l.entity_id || ''}","${l.ip_address || ''}"`
+        )
+        .join('\n');
+      csvContent = headers + rows;
+    }
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -83,6 +91,7 @@ export default function AuditLogsPage() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const getActionBadge = (action: string) => {

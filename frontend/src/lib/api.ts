@@ -103,7 +103,24 @@ async function apiRequest<T>(endpoint: string, options: RequestInit = {}): Promi
     throw new Error(errorMessage);
   }
 
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
   return response.json();
+}
+
+async function apiTextRequest(endpoint: string): Promise<string> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  const response = await fetch(`${API_BASE_URL}${endpoint}`, { headers });
+  if (!response.ok) {
+    throw new Error(`Export failed: ${response.status} ${response.statusText}`);
+  }
+  return response.text();
 }
 
 // ============================================================================
@@ -239,6 +256,26 @@ export const facilitiesApi = {
   async get(id: number): Promise<Facility> {
     return await apiRequest<Facility>(`/facilities/${id}`);
   },
+
+  async create(facility: Partial<Facility>): Promise<Facility> {
+    return await apiRequest<Facility>('/facilities/', {
+      method: 'POST',
+      body: JSON.stringify(facility),
+    });
+  },
+
+  async update(id: number, facility: Partial<Facility>): Promise<Facility> {
+    return await apiRequest<Facility>(`/facilities/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(facility),
+    });
+  },
+
+  async delete(id: number): Promise<void> {
+    return await apiRequest<void>(`/facilities/${id}`, {
+      method: 'DELETE',
+    });
+  },
 };
 
 export const medicinesApi = {
@@ -332,6 +369,26 @@ export const medicinesApi = {
 
   async get(id: number): Promise<Medicine> {
     return await apiRequest<Medicine>(`/medicines/${id}`);
+  },
+
+  async create(medicine: Partial<Medicine>): Promise<Medicine> {
+    return await apiRequest<Medicine>('/medicines/', {
+      method: 'POST',
+      body: JSON.stringify(medicine),
+    });
+  },
+
+  async update(id: number, medicine: Partial<Medicine>): Promise<Medicine> {
+    return await apiRequest<Medicine>(`/medicines/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(medicine),
+    });
+  },
+
+  async delete(id: number): Promise<void> {
+    return await apiRequest<void>(`/medicines/${id}`, {
+      method: 'DELETE',
+    });
   },
 };
 
@@ -578,6 +635,26 @@ export const batchesApi = {
         },
       ];
     }
+  },
+
+  async create(batch: Record<string, any>): Promise<BatchItem> {
+    return await apiRequest<BatchItem>('/batches/', {
+      method: 'POST',
+      body: JSON.stringify(batch),
+    });
+  },
+
+  async update(id: number, batch: Record<string, any>): Promise<BatchItem> {
+    return await apiRequest<BatchItem>(`/batches/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(batch),
+    });
+  },
+
+  async delete(id: number): Promise<void> {
+    return await apiRequest<void>(`/batches/${id}`, {
+      method: 'DELETE',
+    });
   },
 };
 
@@ -1239,6 +1316,26 @@ export const reportsApi = {
       };
     }
   },
+
+  async exportInventoryCsv(facilityId?: number): Promise<string> {
+    const query = facilityId ? `?facility_id=${facilityId}` : '';
+    return await apiTextRequest(`/reports/export/inventory${query}`);
+  },
+
+  async exportStockoutsCsv(facilityId?: number): Promise<string> {
+    const query = facilityId ? `?facility_id=${facilityId}` : '';
+    return await apiTextRequest(`/reports/export/stockouts${query}`);
+  },
+
+  async exportExpiriesCsv(facilityId?: number): Promise<string> {
+    const query = facilityId ? `?facility_id=${facilityId}` : '';
+    return await apiTextRequest(`/reports/export/expiries${query}`);
+  },
+
+  async exportTransfersCsv(statusFilter?: string): Promise<string> {
+    const query = statusFilter ? `?status_filter=${encodeURIComponent(statusFilter)}` : '';
+    return await apiTextRequest(`/reports/export/transfers${query}`);
+  },
 };
 
 export const usersApi = {
@@ -1301,10 +1398,27 @@ export const usersApi = {
     }
   },
 
+  async listRoles(): Promise<Array<{ id: number; name: string; description?: string }>> {
+    return await apiRequest<Array<{ id: number; name: string; description?: string }>>('/users/roles');
+  },
+
   async create(user: Partial<User> & { password?: string }): Promise<User> {
     return await apiRequest<User>('/users/', {
       method: 'POST',
       body: JSON.stringify(user),
+    });
+  },
+
+  async update(id: number, user: Partial<User> & { password?: string; role_id?: number }): Promise<User> {
+    return await apiRequest<User>(`/users/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(user),
+    });
+  },
+
+  async delete(id: number): Promise<{ status: string; message: string }> {
+    return await apiRequest<{ status: string; message: string }>(`/users/${id}`, {
+      method: 'DELETE',
     });
   },
 };
@@ -1377,6 +1491,14 @@ export const auditLogsApi = {
         },
       ];
     }
+  },
+
+  async exportCsv(action?: string, entityType?: string): Promise<string> {
+    const params = new URLSearchParams();
+    if (action) params.set('action', action);
+    if (entityType) params.set('entity_type', entityType);
+    const query = params.toString() ? `?${params.toString()}` : '';
+    return await apiTextRequest(`/audit-logs/export${query}`);
   },
 };
 

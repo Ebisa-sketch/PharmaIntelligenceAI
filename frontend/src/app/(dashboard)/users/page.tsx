@@ -63,6 +63,23 @@ export default function UsersPage() {
     loadData();
   }, []);
 
+  const handleToggleUserStatus = async (user: User) => {
+    setActionSuccess(null);
+    try {
+      if (user.is_active) {
+        await usersApi.delete(user.id);
+        setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, is_active: false } : u)));
+        setActionSuccess(`Account for ${user.full_name} deactivated.`);
+      } else {
+        const updated = await usersApi.update(user.id, { is_active: true });
+        setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, ...updated, is_active: true } : u)));
+        setActionSuccess(`Account for ${user.full_name} reactivated.`);
+      }
+    } catch (err: any) {
+      alert(`Status update failed: ${err.message}`);
+    }
+  };
+
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
@@ -291,9 +308,9 @@ export default function UsersPage() {
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => alert(`Viewing access permissions for: ${u.full_name}`)}
+                      onClick={() => handleToggleUserStatus(u)}
                     >
-                      Permissions
+                      {u.is_active ? 'Deactivate' : 'Reactivate'}
                     </Button>
                   </td>
                 </tr>

@@ -35,4 +35,5 @@ jobs:
           python scripts/data/validate_dataset.py --data data/synthetic/sample_data/synthetic_batches.csv --schema data/schemas/batch_schema.json
 
       - name: Run Test Suite
-        run: pytest tests/ -v --maxfail=5
+        working-directory: ./backend
+        run: pytest tests -v --maxfail=5

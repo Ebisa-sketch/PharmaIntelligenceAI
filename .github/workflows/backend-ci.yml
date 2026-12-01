@@ -36,5 +36,6 @@ jobs:
       - name: Code Formatting & Linting (Ruff)
         run: ruff check backend/
 
-      - name: Run Backend Unit Tests
-        run: pytest tests/unit tests/api -v --cov=backend --cov-report=xml
+      - name: Run Backend Unit & API Tests
+        working-directory: ./backend
+        run: pytest tests -v --cov=app --cov-report=xml

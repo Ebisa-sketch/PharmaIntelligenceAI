@@ -38,19 +38,32 @@ def train_forecasting_model(data_path: Path, output_dir: Path):
     y = np.maximum(0, 50 + 20 * X[:, 0] + 15 * X[:, 1] + 5 * np.random.randn(n_samples))
 
     model = HistGradientBoostingRegressor(max_iter=150, random_state=42)
-    model.fit(X, y)
+    split_idx = int(n_samples * 0.8)
+    X_train, X_test = X[:split_idx], X[split_idx:]
+    y_train, y_test = y[:split_idx], y[split_idx:]
+    model.fit(X_train, y_train)
+
+    y_pred = np.maximum(0, model.predict(X_test))
+    rmse = float(np.sqrt(np.mean((y_test - y_pred) ** 2)))
+    mae = float(np.mean(np.abs(y_test - y_pred)))
+    wape = float(np.sum(np.abs(y_test - y_pred)) / max(1e-9, np.sum(np.abs(y_test))))
 
     joblib.dump(model, model_file)
     meta = {
         "model_type": "HistGradientBoostingRegressor",
         "features": ["lag_1d", "lag_7d", "lag_14d", "rolling_7d_mean", "rolling_30d_mean", "day_of_week", "month", "facility_tier"],
         "n_samples": n_samples,
-        "status": "trained"
+        "holdout_metrics": {
+            "rmse": round(rmse, 4),
+            "mae": round(mae, 4),
+            "wape": round(wape, 4),
+        },
+        "status": "trained",
     }
     with open(meta_file, "w") as f:
         json.dump(meta, f, indent=2)
 
-    print(f"[✓] Demand Forecasting model saved to {model_file}")
+    print(f"[✓] Demand Forecasting model saved to {model_file} (Holdout WAPE={wape:.1%}, RMSE={rmse:.2f})")
 
 
 def train_stockout_model(data_path: Path, output_dir: Path):
