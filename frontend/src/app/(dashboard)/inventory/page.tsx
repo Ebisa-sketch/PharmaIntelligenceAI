@@ -4,8 +4,8 @@ import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { inventoryApi, facilitiesApi } from '@/lib/api';
-import { InventoryItem, Facility } from '@/types';
+import { inventoryApi, facilitiesApi, medicinesApi } from '@/lib/api';
+import { InventoryItem, Facility, Medicine } from '@/types';
 import {
   Package,
   Search,
@@ -22,6 +22,7 @@ import Link from 'next/link';
 export default function InventoryOverviewPage() {
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [facilities, setFacilities] = useState<Facility[]>([]);
+  const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [selectedFacility, setSelectedFacility] = useState<number | undefined>(undefined);
   const [selectedStatus, setSelectedStatus] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -33,18 +34,23 @@ export default function InventoryOverviewPage() {
   const [txMedicineId, setTxMedicineId] = useState<number>(1);
   const [txType, setTxType] = useState<string>('Receipt');
   const [txQty, setTxQty] = useState<number>(100);
-  const [txRef, setTxRef] = useState<string>('BIN-2026-');
+  const [txRef, setTxRef] = useState<string>('BIN-2026-001');
   const [txSubmitting, setTxSubmitting] = useState(false);
+  const [txError, setTxError] = useState<string | null>(null);
 
   useEffect(() => {
     async function loadData() {
       try {
-        const [facs, inv] = await Promise.all([
+        const [facs, meds, inv] = await Promise.all([
           facilitiesApi.list(),
+          medicinesApi.list(),
           inventoryApi.list(selectedFacility, selectedStatus === 'All' ? undefined : selectedStatus),
         ]);
         setFacilities(facs);
+        setMedicines(meds);
         setInventory(inv);
+        if (facs.length > 0 && txFacilityId === 1) setTxFacilityId(facs[0].id);
+        if (meds.length > 0 && txMedicineId === 1) setTxMedicineId(meds[0].id);
       } catch (err) {
         console.error('Failed to load inventory data:', err);
       } finally {
@@ -64,6 +70,7 @@ export default function InventoryOverviewPage() {
   const handleRecordTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
     setTxSubmitting(true);
+    setTxError(null);
     try {
       await inventoryApi.recordTransaction({
         facility_id: txFacilityId,
@@ -77,7 +84,7 @@ export default function InventoryOverviewPage() {
       const updated = await inventoryApi.list(selectedFacility, selectedStatus === 'All' ? undefined : selectedStatus);
       setInventory(updated);
     } catch (err: any) {
-      alert(`Error recording transaction: ${err.message}`);
+      setTxError(err.message || 'Failed to record transaction.');
     } finally {
       setTxSubmitting(false);
     }
@@ -233,6 +240,11 @@ export default function InventoryOverviewPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
           <div className="w-full max-w-md bg-white rounded-xl shadow-xl border border-slate-200 p-6 space-y-4">
             <h3 className="text-base font-bold text-slate-900">Record Bin-Card Transaction</h3>
+            {txError && (
+              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                {txError}
+              </div>
+            )}
             <form onSubmit={handleRecordTransaction} className="space-y-3 text-xs">
               <div>
                 <label className="block font-medium text-slate-700 mb-1">Facility</label>
@@ -244,6 +256,21 @@ export default function InventoryOverviewPage() {
                   {facilities.map((f) => (
                     <option key={f.id} value={f.id}>
                       {f.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Medicine (NEML)</label>
+                <select
+                  value={txMedicineId}
+                  onChange={(e) => setTxMedicineId(Number(e.target.value))}
+                  className="w-full px-3 py-1.5 border rounded-lg bg-slate-50 focus:bg-white"
+                >
+                  {medicines.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.code})
                     </option>
                   ))}
                 </select>

@@ -34,6 +34,8 @@ export default function SettingsPage() {
   });
 
   const [savedNotification, setSavedNotification] = useState<string | null>(null);
+  const [errorNotification, setErrorNotification] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -44,32 +46,42 @@ export default function SettingsPage() {
     e.preventDefault();
     setIsSaving(true);
     setSavedNotification(null);
+    setErrorNotification(null);
+    setConfirmReset(false);
     try {
       const updated = await settingsApi.update(settings);
       setSettings(updated);
       setSavedNotification('System configuration and MILP solver constraints saved successfully.');
     } catch (err: any) {
-      alert(`Failed to save settings: ${err.message}`);
+      setErrorNotification(err.message || 'Failed to save settings.');
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleResetDefaults = async () => {
-    if (confirm('Reset all parameters to Ethiopian Ministry of Health default baseline?')) {
-      const defaults: SystemSettings = {
-        auto_reorder_enabled: true,
-        donor_safety_stock_buffer_days: 25,
-        max_transfer_radius_km: 350,
-        stockout_alert_threshold_dsr: 10,
-        expiry_warning_threshold_days: 90,
-        fefo_strict_mode: true,
-        sms_alert_notifications: true,
-        email_digest_frequency: 'Daily',
-      };
+    if (!confirmReset) {
+      setConfirmReset(true);
+      return;
+    }
+    setConfirmReset(false);
+    setErrorNotification(null);
+    const defaults: SystemSettings = {
+      auto_reorder_enabled: true,
+      donor_safety_stock_buffer_days: 25,
+      max_transfer_radius_km: 350,
+      stockout_alert_threshold_dsr: 10,
+      expiry_warning_threshold_days: 90,
+      fefo_strict_mode: true,
+      sms_alert_notifications: true,
+      email_digest_frequency: 'Daily',
+    };
+    try {
       const updated = await settingsApi.update(defaults);
       setSettings(updated);
       setSavedNotification('All operational thresholds reset to MOH national defaults.');
+    } catch (err: any) {
+      setErrorNotification(err.message || 'Failed to reset defaults.');
     }
   };
 
@@ -86,9 +98,9 @@ export default function SettingsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={handleResetDefaults}>
+          <Button variant="outline" size="sm" type="button" onClick={handleResetDefaults}>
             <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
-            Reset Defaults
+            {confirmReset ? 'Click Again to Confirm Reset' : 'Reset Defaults'}
           </Button>
           <Button variant="primary" size="sm" onClick={handleSave} isLoading={isSaving}>
             <Save className="w-3.5 h-3.5 mr-1.5" />
@@ -106,6 +118,12 @@ export default function SettingsPage() {
         <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2 shadow-2xs">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span>{savedNotification}</span>
+        </div>
+      )}
+
+      {errorNotification && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2 shadow-2xs">
+          <span>{errorNotification}</span>
         </div>
       )}
 
@@ -295,7 +313,7 @@ export default function SettingsPage() {
         {/* Save Button Bar */}
         <div className="flex items-center justify-end gap-3 pt-2">
           <Button variant="outline" size="sm" type="button" onClick={handleResetDefaults}>
-            Reset Defaults
+            {confirmReset ? 'Confirm Reset to MOH Defaults' : 'Reset Defaults'}
           </Button>
           <Button variant="primary" size="sm" type="submit" isLoading={isSaving}>
             <Save className="w-3.5 h-3.5 mr-1.5" />

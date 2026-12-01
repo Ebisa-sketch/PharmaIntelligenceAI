@@ -39,6 +39,14 @@ export default function DemandForecastingPage() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const facParam = Number(params.get('facility_id'));
+      const medParam = Number(params.get('medicine_id'));
+      if (facParam > 0) setSelectedFacility(facParam);
+      if (medParam > 0) setSelectedMedicine(medParam);
+    }
+
     async function loadInitial() {
       try {
         const [facs, meds] = await Promise.all([

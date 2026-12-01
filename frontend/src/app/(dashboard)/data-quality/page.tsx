@@ -31,6 +31,7 @@ export default function DataQualityPage() {
   const [dragActive, setDragActive] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [previewResult, setPreviewResult] = useState<any | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     async function loadData() {
@@ -53,11 +54,12 @@ export default function DataQualityPage() {
   }, [selectedFacility]);
 
   const handleResolveIssue = async (id: number) => {
+    setActionError(null);
     try {
       await dataQualityApi.resolveIssue(id, 'Resolved by supply chain officer');
       setIssues((prev) => prev.map((i) => (i.id === id ? { ...i, is_resolved: true } : i)));
     } catch (err: any) {
-      alert(`Failed to resolve issue: ${err.message}`);
+      setActionError(err.message || 'Failed to resolve issue.');
     }
   };
 
@@ -157,6 +159,12 @@ export default function DataQualityPage() {
       </div>
 
       {/* 5-Dimensional Breakdown */}
+      {actionError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>{actionError}</span>
+        </div>
+      )}
       <Card
         title="5-Dimensional Data Quality Index Breakdown"
         subtitle="Evaluated against Ethiopian Health Information System (DHIS2/Vitas) validation rules"

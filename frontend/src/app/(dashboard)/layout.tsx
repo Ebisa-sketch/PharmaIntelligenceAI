@@ -120,21 +120,36 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [liveAlerts, setLiveAlerts] = useState<NotificationItem[]>([]);
+  const [notificationsLoaded, setNotificationsLoaded] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     async function loadAlerts() {
       try {
         const notifs = await notificationsApi.list(undefined, 8);
-        if (notifs && notifs.length > 0) {
-          setLiveAlerts(notifs);
-        }
+        setLiveAlerts(notifs || []);
+        setNotificationsLoaded(true);
       } catch (err) {
         console.error('Failed to load notifications in layout:', err);
       }
     }
     loadAlerts();
   }, []);
+
+  const handleAlertClick = async (alert: any) => {
+    setNotificationsOpen(false);
+    if (alert?.id && !alert.isRead && notificationsLoaded) {
+      setLiveAlerts((prev) =>
+        prev.map((item) => (item.id === alert.id ? { ...item, isRead: true } : item))
+      );
+      await notificationsApi.markRead(alert.id);
+    }
+  };
+
+  const handleMarkAllHeaderRead = async () => {
+    setLiveAlerts((prev) => prev.map((item) => ({ ...item, isRead: true })));
+    await notificationsApi.markAllRead();
+  };
 
   // Close notifications on outside click
   useEffect(() => {
@@ -148,8 +163,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }, []);
 
   const isActive = (href: string) => {
-    if (href === '/dashboard') return pathname === '/dashboard';
-    return pathname.startsWith(href);
+    if (href === '/dashboard' || href === '/inventory') return pathname === href;
+    return pathname === href || pathname.startsWith(`${href}/`);
+  };
+
+  const canViewItem = (item: NavItem) => {
+    if (!item.roles || item.roles.length === 0) return true;
+    const role = (user?.role || '').toLowerCase();
+    if (!role) return false;
+    if (item.roles.includes(role)) return true;
+    if (item.roles.includes('admin') && role === 'system_admin') return true;
+    return false;
   };
 
   return (
@@ -196,14 +220,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
         {/* Navigation Items */}
         <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto">
-          {navSections.map((section) => (
+          {navSections.map((section) => {
+            const visibleItems = section.items.filter(canViewItem);
+            if (visibleItems.length === 0) return null;
+            return (
             <div key={section.title} className="space-y-1">
               {!desktopCollapsed && (
                 <div className="px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5 truncate">
                   {section.title}
                 </div>
               )}
-              {section.items.map((item) => {
+              {visibleItems.map((item) => {
                 const active = isActive(item.href);
                 const Icon = item.icon;
                 return (
@@ -237,7 +264,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 );
               })}
             </div>
-          ))}
+            );
+          })}
         </nav>
 
         {/* Desktop Collapse Toggle */}
@@ -260,7 +288,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
         {/* User Card & Logout in Sidebar Footer */}
         <div className="p-3 border-t border-slate-800 bg-slate-950/60">
-          <div className="flex items-center justify-between p-2 rounded-lg bg-slate-800/60 border border-slate-700/60">
+          <div className={`flex ${desktopCollapsed ? 'flex-col gap-2 items-center' : 'items-center justify-between'} p-2 rounded-lg bg-slate-800/60 border border-slate-700/60`}>
             <div className="flex items-center gap-2.5 overflow-hidden">
               <div className="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
                 {user?.full_name?.charAt(0) || 'U'}
@@ -276,15 +304,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 </div>
               )}
             </div>
-            {!desktopCollapsed && (
-              <button
-                onClick={() => logout()}
-                title="Logout"
-                className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-md transition-colors"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            )}
+            <button
+              onClick={() => logout()}
+              title="Logout"
+              aria-label="Logout"
+              className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-md transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </aside>
@@ -353,18 +380,34 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     <div className="font-semibold text-slate-900 flex items-center gap-1.5">
                       <Bell className="w-3.5 h-3.5 text-blue-600" /> Priority Alerts
                     </div>
-                    <span className="text-[10px] bg-rose-100 text-rose-700 font-bold px-1.5 py-0.5 rounded">
-                      {liveAlerts.filter(a => !a.isRead).length || 0} Unresolved
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {liveAlerts.some((a) => !a.isRead) && (
+                        <button
+                          type="button"
+                          onClick={handleMarkAllHeaderRead}
+                          className="text-[10px] text-blue-600 hover:text-blue-700 font-semibold"
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                      <span className="text-[10px] bg-rose-100 text-rose-700 font-bold px-1.5 py-0.5 rounded">
+                        {liveAlerts.filter(a => !a.isRead).length || 0} Unresolved
+                      </span>
+                    </div>
                   </div>
 
                   <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
-                    {(liveAlerts.length > 0 ? liveAlerts : QUICK_ALERTS).map((alert: any) => (
+                    {(notificationsLoaded ? liveAlerts : QUICK_ALERTS).length === 0 ? (
+                      <div className="px-4 py-6 text-center text-slate-400">
+                        All alerts reviewed. Zero active anomalies.
+                      </div>
+                    ) : (
+                      (notificationsLoaded ? liveAlerts : QUICK_ALERTS).map((alert: any) => (
                       <Link
                         key={alert.id}
                         href={(alert.actionUrl || alert.href || '/notifications') as any}
-                        onClick={() => setNotificationsOpen(false)}
-                        className="block px-4 py-2.5 hover:bg-slate-50 transition"
+                        onClick={() => handleAlertClick(alert)}
+                        className={`block px-4 py-2.5 hover:bg-slate-50 transition ${alert.isRead ? 'opacity-65' : ''}`}
                       >
                         <div className="flex items-center justify-between">
                           <span
@@ -389,7 +432,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                           {alert.facility}
                         </div>
                       </Link>
-                    ))}
+                      ))
+                    )}
                   </div>
 
                   <div className="px-4 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">

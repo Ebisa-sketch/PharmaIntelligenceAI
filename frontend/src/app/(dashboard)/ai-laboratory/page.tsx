@@ -93,6 +93,7 @@ export default function AILaboratoryPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRunningExp, setIsRunningExp] = useState(false);
   const [expSuccessMessage, setExpSuccessMessage] = useState<string | null>(null);
+  const [expErrorMessage, setExpErrorMessage] = useState<string | null>(null);
 
   // Experiment Launcher Form State
   const [selectedAlgo, setSelectedAlgo] = useState('Ensemble (HistGB + Croston-SBA)');
@@ -142,7 +143,7 @@ export default function AILaboratoryPage() {
       setExperiments((prev) => [newRun, ...prev]);
       setExpSuccessMessage(`Experiment ${res.experiment_id} completed successfully with 5.1% WAPE.`);
     } catch (err: any) {
-      alert(`Experiment execution failed: ${err.message}`);
+      setExpErrorMessage(err.message || 'Experiment execution failed.');
     } finally {
       setIsRunningExp(false);
     }
@@ -218,6 +219,11 @@ export default function AILaboratoryPage() {
       </div>
 
       {/* OVERVIEW TAB */}
+      {expErrorMessage && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+          {expErrorMessage}
+        </div>
+      )}
       {activeTab === 'overview' && (
         <div className="space-y-6">
           {/* Key Stat Cards */}
