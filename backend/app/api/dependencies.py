@@ -90,16 +90,41 @@ def get_current_admin(
     return current_user
 
 
-def check_facility_access(current_user: User, facility_id: int) -> bool:
-    """Ensure user has authorization to view or mutate a facility's data."""
+CROSS_FACILITY_ROLES = {
+    "admin",
+    "system_admin",
+    "regional_manager",
+    "regional_supply_chain_manager",
+    "data_analyst",
+    "auditor",
+}
+
+
+def has_cross_facility_access(current_user: User) -> bool:
+    """Return True if the user's role grants national or regional multi-facility visibility."""
     if not current_user.role:
         return False
-    user_role = current_user.role.name
-    # System admins, regional managers, data analysts, and auditors have multi-facility access
-    cross_facility_roles = ["admin", "system_admin", "regional_manager", "regional_supply_chain_manager", "data_analyst", "auditor"]
-    if user_role in cross_facility_roles:
+    return current_user.role.name in CROSS_FACILITY_ROLES
+
+
+def check_facility_access(current_user: User, facility_id: int) -> bool:
+    """Ensure user has authorization to view or mutate a facility's data."""
+    if has_cross_facility_access(current_user):
         return True
-    # Facility managers can only access their explicitly assigned facility
     if current_user.facility_id == facility_id:
         return True
     return False
+
+
+def resolve_scoped_facility_id(current_user: User, requested_facility_id: Optional[int]) -> Optional[int]:
+    """Enforce facility isolation: verify explicit requests or scope omitted queries to user's facility."""
+    if requested_facility_id is not None:
+        if not check_facility_access(current_user, requested_facility_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied to requested facility",
+            )
+        return requested_facility_id
+    if not has_cross_facility_access(current_user):
+        return current_user.facility_id
+    return None

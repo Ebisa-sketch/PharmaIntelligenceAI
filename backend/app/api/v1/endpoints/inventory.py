@@ -9,7 +9,7 @@ from app.schemas.inventory import (
     TransactionCreate,
     TransactionResponse,
 )
-from app.api.dependencies import get_current_user, check_facility_access
+from app.api.dependencies import get_current_user, check_facility_access, resolve_scoped_facility_id
 from app.models.user import User
 
 router = APIRouter()
@@ -24,10 +24,9 @@ def list_inventory(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if facility_id and not check_facility_access(current_user, facility_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to requested facility")
+    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
     repo = InventoryRepository(db)
-    return repo.list_by_facility(facility_id=facility_id, stock_status=stock_status, skip=skip, limit=limit)
+    return repo.list_by_facility(facility_id=scoped_facility_id, stock_status=stock_status, skip=skip, limit=limit)
 
 
 @router.post("/transactions", response_model=TransactionResponse, status_code=status.HTTP_201_CREATED)
@@ -51,7 +50,6 @@ def list_transactions(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if facility_id and not check_facility_access(current_user, facility_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to requested facility")
+    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
     repo = InventoryRepository(db)
-    return repo.list_transactions(facility_id=facility_id, medicine_id=medicine_id, skip=skip, limit=limit)
+    return repo.list_transactions(facility_id=scoped_facility_id, medicine_id=medicine_id, skip=skip, limit=limit)

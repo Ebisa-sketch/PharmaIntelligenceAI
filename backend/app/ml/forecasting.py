@@ -182,7 +182,7 @@ class DemandForecaster:
         p90 = [round(p * (1.0 + 1.28 * uncertainty_factor), 2) for p in p50]
 
         # In-sample backtesting metrics on holdout
-        metrics = self.evaluate_series(historical_series)
+        metrics = self.evaluate_series(historical_series, model_type=selected_model)
 
         return {
             "model_type": active_model,
@@ -203,16 +203,26 @@ class DemandForecaster:
     # 4. Evaluation Metrics
     # ──────────────────────────────────────────────────────────
 
-    def evaluate_series(self, series: List[float], test_size: int = 3) -> Dict[str, float]:
-        """Calculates RMSE, MAE, MAPE, WAPE, and MASE on a train/test split."""
+    def evaluate_series(
+        self, series: List[float], test_size: int = 3, model_type: str = "moving_average"
+    ) -> Dict[str, float]:
+        """Calculates RMSE, MAE, MAPE, WAPE, and MASE on a train/test split for a specific model."""
         if len(series) < test_size + 3:
             return {"rmse": 0.0, "mae": 0.0, "mape": 0.0, "wape": 0.0, "mase": 0.0}
 
         train = series[:-test_size]
         actual = np.array(series[-test_size:], dtype=float)
 
-        # Baseline forecast using training set
-        pred = np.array(self.moving_average(train, horizon=test_size), dtype=float)
+        if model_type == "exponential_smoothing":
+            pred_list = self.exponential_smoothing(train, horizon=test_size)
+        elif model_type == "croston_sba":
+            pred_list = self.croston_sba(train, horizon=test_size)
+        elif model_type == "gradient_boosting":
+            pred_list = self.ml_forecast(train, horizon=test_size)
+        else:
+            pred_list = self.moving_average(train, horizon=test_size)
+
+        pred = np.array(pred_list, dtype=float)
 
         # Metrics
         errors = actual - pred

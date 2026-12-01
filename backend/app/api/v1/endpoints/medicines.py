@@ -6,6 +6,7 @@ from app.repositories.medicine_repository import MedicineRepository
 from app.schemas.medicine import MedicineCreate, MedicineResponse, MedicineUpdate
 from app.api.dependencies import get_current_user, get_current_admin
 from app.models.user import User
+from app.services.audit_service import AuditService
 
 router = APIRouter()
 
@@ -36,7 +37,16 @@ def create_medicine(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Medicine code '{med_in.code}' already exists.",
         )
-    return repo.create(med_in)
+    created = repo.create(med_in)
+    AuditService.log_action(
+        db,
+        action="CREATE_MEDICINE",
+        entity_type="Medicine",
+        user_id=admin.id,
+        entity_id=str(created.id),
+        details={"code": created.code, "name": created.name},
+    )
+    return created
 
 
 @router.get("/{medicine_id}", response_model=MedicineResponse)
@@ -70,7 +80,16 @@ def update_medicine(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Medicine code '{med_in.code}' is already used by another medicine.",
             )
-    return repo.update(med, med_in)
+    updated = repo.update(med, med_in)
+    AuditService.log_action(
+        db,
+        action="UPDATE_MEDICINE",
+        entity_type="Medicine",
+        user_id=admin.id,
+        entity_id=str(updated.id),
+        details=med_in.model_dump(exclude_unset=True),
+    )
+    return updated
 
 
 @router.delete("/{medicine_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -200,8 +200,7 @@ class ForecastingService:
 
         models_evaluated = {}
         for m_type in ["moving_average", "exponential_smoothing", "croston_sba", "gradient_boosting"]:
-            # Evaluate using moving average baseline logic
-            metrics = self.forecaster.evaluate_series(series)
+            metrics = self.forecaster.evaluate_series(series, model_type=m_type)
             models_evaluated[m_type] = metrics
 
         return ModelComparisonResponse(
@@ -213,3 +212,30 @@ class ForecastingService:
             recommended_model=classification["recommended_model"],
             models_evaluated=models_evaluated,
         )
+
+    def get_decensoring_analysis(self, facility_id: int, medicine_id: int) -> Dict[str, Any]:
+        """Returns observed vs stockout de-censored consumption series (R = (T - S)/T)."""
+        facility = self.db.get(Facility, facility_id)
+        if not facility:
+            raise EntityNotFoundException(f"Facility ID {facility_id} not found.")
+        medicine = self.db.get(Medicine, medicine_id)
+        if not medicine:
+            raise EntityNotFoundException(f"Medicine ID {medicine_id} not found.")
+
+        raw_series = self._get_historical_monthly_consumption(facility_id, medicine_id, months=12)
+        formatted_input = [
+            {
+                "observed_consumption": val,
+                "stockout_days": 0 if val > 0 else 15,
+            }
+            for val in raw_series
+        ]
+        transformed = self.decensorer.transform_series(formatted_input)
+        return {
+            "facility_id": facility_id,
+            "facility_name": facility.name,
+            "medicine_id": medicine_id,
+            "medicine_name": medicine.name,
+            "periods_analyzed": len(transformed),
+            "series": transformed,
+        }

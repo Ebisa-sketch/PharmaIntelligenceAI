@@ -37,16 +37,15 @@ export default function SettingsPage() {
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    const loaded = settingsApi.get();
-    setSettings(loaded);
+    settingsApi.get().then((loaded) => setSettings(loaded));
   }, []);
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
     setSavedNotification(null);
     try {
-      const updated = settingsApi.update(settings);
+      const updated = await settingsApi.update(settings);
       setSettings(updated);
       setSavedNotification('System configuration and MILP solver constraints saved successfully.');
     } catch (err: any) {
@@ -56,7 +55,7 @@ export default function SettingsPage() {
     }
   };
 
-  const handleResetDefaults = () => {
+  const handleResetDefaults = async () => {
     if (confirm('Reset all parameters to Ethiopian Ministry of Health default baseline?')) {
       const defaults: SystemSettings = {
         auto_reorder_enabled: true,
@@ -68,7 +67,7 @@ export default function SettingsPage() {
         sms_alert_notifications: true,
         email_digest_frequency: 'Daily',
       };
-      const updated = settingsApi.update(defaults);
+      const updated = await settingsApi.update(defaults);
       setSettings(updated);
       setSavedNotification('All operational thresholds reset to MOH national defaults.');
     }

@@ -5,6 +5,7 @@ from app.database.session import get_db
 from app.api.dependencies import get_current_user
 from app.models.user import User
 from app.services.experiment_service import ExperimentService
+from app.services.audit_service import AuditService
 
 router = APIRouter()
 
@@ -50,4 +51,13 @@ def run_experiment(
 ) -> Dict[str, Any]:
     """Executes a comparative evaluation between baseline and AI-driven supply decisions."""
     service = ExperimentService(db)
-    return service.run_live_experiment(payload)
+    result = service.run_live_experiment(payload, user_id=current_user.id)
+    AuditService.log_action(
+        db,
+        action="RUN_MODEL_EXPERIMENT",
+        entity_type="ModelExperiment",
+        user_id=current_user.id,
+        entity_id=result["experiment_id"],
+        details={"model_type": result["model_type"], "horizon_days": result["horizon_days"]},
+    )
+    return result

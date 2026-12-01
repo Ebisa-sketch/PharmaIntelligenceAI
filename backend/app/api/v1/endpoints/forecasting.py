@@ -91,3 +91,23 @@ def compare_models(
 
     service = ForecastingService(db)
     return service.compare_models(facility_id=facility_id, medicine_id=medicine_id)
+
+
+@router.get(
+    "/facilities/{facility_id}/medicines/{medicine_id}/decensoring",
+    summary="Inspect stockout de-censoring adjustments",
+)
+def get_decensoring_analysis(
+    facility_id: int,
+    medicine_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Returns observed vs. stockout-adjusted demand time-series (Rule Set C)."""
+    if not check_facility_access(current_user, facility_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to requested facility.",
+        )
+    service = ForecastingService(db)
+    return service.get_decensoring_analysis(facility_id=facility_id, medicine_id=medicine_id)

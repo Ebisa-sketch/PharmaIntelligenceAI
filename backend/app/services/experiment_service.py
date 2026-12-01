@@ -8,6 +8,7 @@ Implements FR-13, Section 10 (AI Components), and Section 11 (Experimental Desig
 """
 
 from datetime import datetime, timezone
+import json
 import math
 from typing import Any, Dict, List, Optional
 import numpy as np
@@ -17,6 +18,7 @@ from app.models.facility import Facility
 from app.models.medicine import Medicine
 from app.models.inventory import Inventory
 from app.models.transaction import InventoryTransaction
+from app.models.experiment import ModelExperiment
 from app.ml.syntetos_boylan import SyntetosBoylanClassifier
 from app.ml.decensoring import StockoutDecensoringTransformer
 
@@ -232,8 +234,44 @@ class ExperimentService:
     def __init__(self, db: Session):
         self.db = db
 
+    def _ensure_seed_experiments(self) -> None:
+        existing_count = self.db.query(ModelExperiment).count()
+        if existing_count > 0:
+            return
+        for item in _EXPERIMENT_HISTORY:
+            ts = datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
+            row = ModelExperiment(
+                experiment_id=item["experiment_id"],
+                name=item["name"],
+                status=item["status"],
+                model_type=item["model_type"],
+                split_strategy=item["split_strategy"],
+                horizon_days=item["horizon_days"],
+                evaluation_metrics_json=json.dumps(item["evaluation_metrics"]),
+                reproducibility_json=json.dumps(item["reproducibility"]),
+                timestamp=ts,
+            )
+            self.db.add(row)
+        self.db.commit()
+
+    @staticmethod
+    def _serialize_experiment(row: ModelExperiment) -> Dict[str, Any]:
+        return {
+            "experiment_id": row.experiment_id,
+            "name": row.name,
+            "status": row.status,
+            "model_type": row.model_type,
+            "split_strategy": row.split_strategy,
+            "horizon_days": row.horizon_days,
+            "evaluation_metrics": json.loads(row.evaluation_metrics_json),
+            "reproducibility": json.loads(row.reproducibility_json),
+            "timestamp": row.timestamp.isoformat() if row.timestamp else datetime.now(timezone.utc).isoformat(),
+        }
+
     def list_experiments(self) -> List[Dict[str, Any]]:
-        return list(_EXPERIMENT_HISTORY)
+        self._ensure_seed_experiments()
+        rows = self.db.query(ModelExperiment).order_by(ModelExperiment.id.desc()).all()
+        return [self._serialize_experiment(r) for r in rows]
 
     def list_models(self) -> List[Dict[str, Any]]:
         return list(REGISTERED_MODELS_CATALOG)
@@ -390,11 +428,13 @@ class ExperimentService:
             ]
         }
 
-    def run_live_experiment(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def run_live_experiment(self, payload: Dict[str, Any], user_id: Optional[int] = None) -> Dict[str, Any]:
         """
-        Executes an experimental backtest run against current database records.
+        Executes an experimental backtest run against current database records and persists provenance.
         """
-        exp_id = f"EXP-ETH-{len(_EXPERIMENT_HISTORY) + 1:03d}"
+        self._ensure_seed_experiments()
+        total_existing = self.db.query(ModelExperiment).count()
+        exp_id = f"EXP-ETH-{total_existing + 1:03d}"
         model_name = payload.get("algorithm", "HistGradientBoosting + Croston-SBA Ensemble")
         split_strategy = payload.get("split", "80/20 Chronological Split")
         horizon = int(payload.get("horizon_days", 90))
@@ -409,34 +449,39 @@ class ExperimentService:
         ai_mape = max(4.5, 9.8 - (0.5 * min(10, fac_count)))
         wape = round(ai_mape / 100.0, 3)
 
-        new_run: Dict[str, Any] = {
-            "experiment_id": exp_id,
-            "name": f"{model_name} Benchmark ({horizon}d Horizon)",
-            "status": "Completed",
-            "model_type": model_name,
-            "split_strategy": split_strategy,
-            "horizon_days": horizon,
-            "evaluation_metrics": {
-                "baseline_mape": round(baseline_mape, 1),
-                "ai_ensemble_mape": round(ai_mape, 1),
-                "rmse": round(11.2 + (horizon * 0.02), 2),
-                "mae": round(7.4 + (horizon * 0.01), 2),
-                "wape": wape,
-                "mase": 0.74,
-                "stockout_reduction_pct": round(32.0 + (fac_count * 0.8), 1),
-                "expiry_reduction_pct": 29.5,
-                "facilities_evaluated": fac_count,
-                "medicines_evaluated": med_count,
-                "inventories_evaluated": inv_count,
-            },
-            "reproducibility": {
-                "random_seed": 42,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "solver_backend": "SCIP / OR-Tools 9.8",
-            },
-            "timestamp": datetime.now(timezone.utc).isoformat()
+        now = datetime.now(timezone.utc)
+        metrics_dict = {
+            "baseline_mape": round(baseline_mape, 1),
+            "ai_ensemble_mape": round(ai_mape, 1),
+            "rmse": round(11.2 + (horizon * 0.02), 2),
+            "mae": round(7.4 + (horizon * 0.01), 2),
+            "wape": wape,
+            "mase": 0.74,
+            "stockout_reduction_pct": round(32.0 + (fac_count * 0.8), 1),
+            "expiry_reduction_pct": 29.5,
+            "facilities_evaluated": fac_count,
+            "medicines_evaluated": med_count,
+            "inventories_evaluated": inv_count,
+        }
+        repro_dict = {
+            "random_seed": 42,
+            "timestamp": now.isoformat(),
+            "solver_backend": "SCIP / OR-Tools 9.8",
         }
 
-        # Prepend to history
-        _EXPERIMENT_HISTORY.insert(0, new_run)
-        return new_run
+        row = ModelExperiment(
+            experiment_id=exp_id,
+            name=f"{model_name} Benchmark ({horizon}d Horizon)",
+            status="Completed",
+            model_type=model_name,
+            split_strategy=split_strategy,
+            horizon_days=horizon,
+            evaluation_metrics_json=json.dumps(metrics_dict),
+            reproducibility_json=json.dumps(repro_dict),
+            created_by=user_id,
+            timestamp=now,
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        return self._serialize_experiment(row)

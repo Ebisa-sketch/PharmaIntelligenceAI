@@ -6,6 +6,7 @@ from app.repositories.user_repository import UserRepository
 from app.schemas.user import RoleResponse, UserCreate, UserResponse, UserUpdate
 from app.api.dependencies import get_current_admin, get_current_user
 from app.models.user import User
+from app.services.audit_service import AuditService
 
 router = APIRouter()
 
@@ -44,7 +45,16 @@ def create_user(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="A user with this email already exists.",
         )
-    return repo.create(user_in)
+    created = repo.create(user_in)
+    AuditService.log_action(
+        db,
+        action="CREATE_USER",
+        entity_type="User",
+        user_id=admin.id,
+        entity_id=str(created.id),
+        details={"email": created.email, "role_id": created.role_id, "facility_id": created.facility_id},
+    )
+    return created
 
 
 @router.get("/{user_id}", response_model=UserResponse)
@@ -72,7 +82,16 @@ def update_user(
     db_user = repo.get(user_id)
     if not db_user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    return repo.update(db_user, user_in)
+    updated = repo.update(db_user, user_in)
+    AuditService.log_action(
+        db,
+        action="UPDATE_USER",
+        entity_type="User",
+        user_id=admin.id,
+        entity_id=str(updated.id),
+        details=user_in.model_dump(exclude_unset=True, exclude={"password"}),
+    )
+    return updated
 
 
 @router.delete("/{user_id}", summary="Deactivate user account")
@@ -88,5 +107,13 @@ def delete_user(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     db_user.is_active = False
     db.commit()
+    AuditService.log_action(
+        db,
+        action="DEACTIVATE_USER",
+        entity_type="User",
+        user_id=admin.id,
+        entity_id=str(db_user.id),
+        details={"email": db_user.email},
+    )
     return {"status": "success", "message": f"User '{db_user.email}' deactivated successfully."}
 

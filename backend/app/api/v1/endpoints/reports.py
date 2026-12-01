@@ -10,8 +10,15 @@ from app.models.medicine import Medicine
 from app.models.inventory import Inventory
 from app.models.batch import Batch
 from app.models.recommendation import RedistributionRecommendation
-from app.api.dependencies import get_current_user, check_facility_access
+from app.api.dependencies import (
+    get_current_user,
+    check_facility_access,
+    has_cross_facility_access,
+    resolve_scoped_facility_id,
+)
 from app.models.user import User
+from app.services.data_quality_service import DataQualityService
+from app.services.audit_service import AuditService
 
 router = APIRouter()
 
@@ -21,13 +28,37 @@ def get_system_summary(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    total_facilities = db.query(Facility).count()
-    total_inventories = db.query(Inventory).count()
-    stockout_count = db.query(Inventory).filter(Inventory.stock_status == "Stockout").count()
-    active_batches = db.query(Batch).filter(Batch.status == "Active").count()
-    pending_redistributions = db.query(RedistributionRecommendation).filter(
+    scoped_facility_id = resolve_scoped_facility_id(current_user, None)
+
+    fac_query = db.query(Facility)
+    inv_query = db.query(Inventory)
+    batch_query = db.query(Batch).filter(Batch.status == "Active")
+    rec_query = db.query(RedistributionRecommendation).filter(
         RedistributionRecommendation.status == "Pending"
-    ).count()
+    )
+
+    if scoped_facility_id is not None:
+        fac_query = fac_query.filter(Facility.id == scoped_facility_id)
+        inv_query = inv_query.filter(Inventory.facility_id == scoped_facility_id)
+        batch_query = batch_query.filter(Batch.facility_id == scoped_facility_id)
+        rec_query = rec_query.filter(
+            (RedistributionRecommendation.source_facility_id == scoped_facility_id)
+            | (RedistributionRecommendation.target_facility_id == scoped_facility_id)
+        )
+
+    facilities = fac_query.all()
+    total_facilities = len(facilities)
+    total_inventories = inv_query.count()
+    stockout_count = inv_query.filter(Inventory.stock_status == "Stockout").count()
+    active_batches = batch_query.count()
+    pending_redistributions = rec_query.count()
+
+    dq_service = DataQualityService(db)
+    dqi_scores = [
+        dq_service.assess_facility_data_quality(fac.id, persist_issues=False)["dqi_score"]
+        for fac in facilities
+    ]
+    average_dqi = round(sum(dqi_scores) / len(dqi_scores), 1) if dqi_scores else 100.0
 
     return {
         "total_facilities": total_facilities,
@@ -35,7 +66,7 @@ def get_system_summary(
         "critical_stockouts": stockout_count,
         "active_monitored_batches": active_batches,
         "pending_redistribution_recommendations": pending_redistributions,
-        "average_dqi_score": 92.4,
+        "average_dqi_score": average_dqi,
     }
 
 
@@ -75,13 +106,19 @@ def export_inventory_csv(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if facility_id and not check_facility_access(current_user, facility_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to facility")
+    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
 
     query = db.query(Inventory).join(Facility).join(Medicine)
-    if facility_id:
-        query = query.filter(Inventory.facility_id == facility_id)
+    if scoped_facility_id is not None:
+        query = query.filter(Inventory.facility_id == scoped_facility_id)
     inventories = query.all()
+    AuditService.log_action(
+        db,
+        action="EXPORT_REPORT_CSV",
+        entity_type="InventoryReport",
+        user_id=current_user.id,
+        details={"report": "inventory", "facility_id": scoped_facility_id, "rows": len(inventories)},
+    )
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -132,13 +169,19 @@ def export_stockouts_csv(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if facility_id and not check_facility_access(current_user, facility_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to facility")
+    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
 
     query = db.query(Inventory).join(Facility).join(Medicine)
-    if facility_id:
-        query = query.filter(Inventory.facility_id == facility_id)
+    if scoped_facility_id is not None:
+        query = query.filter(Inventory.facility_id == scoped_facility_id)
     inventories = query.all()
+    AuditService.log_action(
+        db,
+        action="EXPORT_REPORT_CSV",
+        entity_type="StockoutReport",
+        user_id=current_user.id,
+        details={"report": "stockouts", "facility_id": scoped_facility_id, "rows": len(inventories)},
+    )
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -193,15 +236,21 @@ def export_expiries_csv(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if facility_id and not check_facility_access(current_user, facility_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to facility")
+    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
 
     query = db.query(Batch).join(Facility).join(Medicine)
-    if facility_id:
-        query = query.filter(Batch.facility_id == facility_id)
+    if scoped_facility_id is not None:
+        query = query.filter(Batch.facility_id == scoped_facility_id)
     if status_filter:
         query = query.filter(Batch.status == status_filter)
     batches = query.all()
+    AuditService.log_action(
+        db,
+        action="EXPORT_REPORT_CSV",
+        entity_type="ExpiryReport",
+        user_id=current_user.id,
+        details={"report": "expiries", "facility_id": scoped_facility_id, "rows": len(batches)},
+    )
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -255,9 +304,21 @@ def export_transfers_csv(
     query = db.query(RedistributionRecommendation).join(
         Medicine, RedistributionRecommendation.medicine_id == Medicine.id
     )
+    if not has_cross_facility_access(current_user) and current_user.facility_id is not None:
+        query = query.filter(
+            (RedistributionRecommendation.source_facility_id == current_user.facility_id)
+            | (RedistributionRecommendation.target_facility_id == current_user.facility_id)
+        )
     if status_filter:
         query = query.filter(RedistributionRecommendation.status == status_filter)
     recs = query.order_by(RedistributionRecommendation.created_at.desc()).all()
+    AuditService.log_action(
+        db,
+        action="EXPORT_REPORT_CSV",
+        entity_type="TransferReport",
+        user_id=current_user.id,
+        details={"report": "transfers", "rows": len(recs)},
+    )
 
     output = io.StringIO()
     writer = csv.writer(output)

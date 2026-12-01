@@ -24,7 +24,8 @@ if BACKEND_DIR not in sys.path:
 
 from fastapi.testclient import TestClient
 from app.main import app
-from app.database.connection import SessionLocal
+from app.database.base import Base
+from app.database.connection import SessionLocal, engine
 from app.models import Facility, Medicine, Batch, Inventory, User, Role
 
 
@@ -35,6 +36,7 @@ def run_verification():
 
     # 1. Database Check
     print("\n[1/8] Checking Database Connection & Seed Data...")
+    Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
         facility_count = db.query(Facility).count()
@@ -165,6 +167,18 @@ def run_verification():
     bench_res = client.get("/api/v1/experiments/benchmarks", headers=headers)
     assert bench_res.status_code == 200, f"Benchmarks failed: {bench_res.text}"
     print(f"  ✓ Section 11.2 Comparative Baselines verified across all 4 analytical tasks")
+
+    settings_res = client.get("/api/v1/settings/", headers=headers)
+    assert settings_res.status_code == 200, f"Settings failed: {settings_res.text}"
+    print(f"  ✓ System Configuration verified (Radius={settings_res.json()['max_transfer_radius_km']}km)")
+
+    dec_res = client.get("/api/v1/forecasting/facilities/1/medicines/1/decensoring", headers=headers)
+    assert dec_res.status_code == 200, f"De-censoring failed: {dec_res.text}"
+    print(f"  ✓ Stockout De-censoring Engine verified ({dec_res.json()['periods_analyzed']} periods)")
+
+    summary_res = client.get("/api/v1/reports/summary", headers=headers)
+    assert summary_res.status_code == 200, f"Summary failed: {summary_res.text}"
+    print(f"  ✓ Dynamic System Summary DQI: {summary_res.json()['average_dqi_score']}%")
 
     print("\n" + "=" * 70)
     print("ALL 8 SYSTEM INTEGRATION MILESTONES VERIFIED WITH ZERO ERRORS!")

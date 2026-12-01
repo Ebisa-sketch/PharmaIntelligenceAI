@@ -12,6 +12,8 @@ from app.models.forecast import Forecast
 from app.models.prediction import Prediction
 from app.models.recommendation import RedistributionRecommendation
 from app.models.audit_log import AuditLog
+from app.models.system_setting import SystemConfiguration
+from app.models.experiment import ModelExperiment
 
 __all__ = [
     "Role",
@@ -27,4 +29,6 @@ __all__ = [
     "Prediction",
     "RedistributionRecommendation",
     "AuditLog",
+    "SystemConfiguration",
+    "ModelExperiment",
 ]

@@ -1579,28 +1579,8 @@ export const experimentsApi = {
 };
 
 export const settingsApi = {
-  get(): SystemSettings {
-    if (typeof window === 'undefined') {
-      return {
-        auto_reorder_enabled: true,
-        donor_safety_stock_buffer_days: 25,
-        max_transfer_radius_km: 350,
-        stockout_alert_threshold_dsr: 10,
-        expiry_warning_threshold_days: 90,
-        fefo_strict_mode: true,
-        sms_alert_notifications: true,
-        email_digest_frequency: 'Daily',
-      };
-    }
-    const saved = localStorage.getItem('pharmaintelligence_settings');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch {
-        // ignore
-      }
-    }
-    return {
+  async get(): Promise<SystemSettings> {
+    const defaults: SystemSettings = {
       auto_reorder_enabled: true,
       donor_safety_stock_buffer_days: 25,
       max_transfer_radius_km: 350,
@@ -1610,13 +1590,39 @@ export const settingsApi = {
       sms_alert_notifications: true,
       email_digest_frequency: 'Daily',
     };
+    try {
+      const remote = await apiRequest<SystemSettings>('/settings/');
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('pharmaintelligence_settings', JSON.stringify(remote));
+      }
+      return remote;
+    } catch {
+      if (typeof window !== 'undefined') {
+        const saved = localStorage.getItem('pharmaintelligence_settings');
+        if (saved) {
+          try {
+            return JSON.parse(saved);
+          } catch {
+            // ignore
+          }
+        }
+      }
+      return defaults;
+    }
   },
 
-  update(settings: SystemSettings): SystemSettings {
+  async update(settings: SystemSettings): Promise<SystemSettings> {
     if (typeof window !== 'undefined') {
       localStorage.setItem('pharmaintelligence_settings', JSON.stringify(settings));
     }
-    return settings;
+    try {
+      return await apiRequest<SystemSettings>('/settings/', {
+        method: 'PUT',
+        body: JSON.stringify(settings),
+      });
+    } catch {
+      return settings;
+    }
   },
 };
 

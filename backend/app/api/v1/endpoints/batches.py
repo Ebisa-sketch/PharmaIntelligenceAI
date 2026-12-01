@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.repositories.medicine_repository import MedicineRepository
 from app.schemas.medicine import BatchCreate, BatchResponse, BatchUpdate
-from app.api.dependencies import get_current_user, check_facility_access
+from app.api.dependencies import get_current_user, check_facility_access, resolve_scoped_facility_id
 from app.models.user import User
 
 router = APIRouter()
@@ -20,10 +20,9 @@ def list_batches(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if facility_id and not check_facility_access(current_user, facility_id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to requested facility")
+    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
     repo = MedicineRepository(db)
-    return repo.get_batches(facility_id=facility_id, medicine_id=medicine_id, status=status, skip=skip, limit=limit)
+    return repo.get_batches(facility_id=scoped_facility_id, medicine_id=medicine_id, status=status, skip=skip, limit=limit)
 
 
 @router.post("/", response_model=BatchResponse, status_code=status.HTTP_201_CREATED)

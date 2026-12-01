@@ -16,6 +16,7 @@ from app.api.v1.endpoints import (
     reports,
     audit_logs,
     notifications,
+    settings,
 )
 
 api_router = APIRouter()
@@ -36,3 +37,4 @@ api_router.include_router(experiments.router, prefix="/experiments", tags=["Rese
 api_router.include_router(reports.router, prefix="/reports", tags=["Reports & Analytics"])
 api_router.include_router(audit_logs.router, prefix="/audit-logs", tags=["Audit & Governance"])
 api_router.include_router(notifications.router, prefix="/notifications", tags=["Notifications"])
+api_router.include_router(settings.router, prefix="/settings", tags=["System Configuration"])

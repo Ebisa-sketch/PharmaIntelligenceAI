@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.audit_log import AuditLog
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_current_user, has_cross_facility_access
 from app.models.user import User
 
 router = APIRouter()
@@ -22,6 +22,8 @@ def list_audit_logs(
     current_user: User = Depends(get_current_user),
 ) -> List[Dict[str, Any]]:
     stmt = select(AuditLog)
+    if not has_cross_facility_access(current_user):
+        stmt = stmt.where(AuditLog.user_id == current_user.id)
     if action:
         stmt = stmt.where(AuditLog.action == action)
     if entity_type:
@@ -52,6 +54,8 @@ def export_audit_logs_csv(
     current_user: User = Depends(get_current_user),
 ):
     stmt = select(AuditLog)
+    if not has_cross_facility_access(current_user):
+        stmt = stmt.where(AuditLog.user_id == current_user.id)
     if action:
         stmt = stmt.where(AuditLog.action == action)
     if entity_type:
