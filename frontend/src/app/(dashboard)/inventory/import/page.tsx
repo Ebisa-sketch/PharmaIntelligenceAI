@@ -35,6 +35,7 @@ export default function InventoryImportPage() {
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -62,12 +63,13 @@ export default function InventoryImportPage() {
   const handleFileChange = async (selectedFile: File) => {
     setFile(selectedFile);
     setUploadSuccess(null);
+    setUploadError(null);
     setIsPreviewing(true);
     try {
       const res = await importsApi.previewFile(selectedFile);
       setPreview(res);
     } catch (err: any) {
-      alert(`Preview failed: ${err.message}`);
+      setUploadError(err.message || 'Preview failed.');
     } finally {
       setIsPreviewing(false);
     }
@@ -84,6 +86,7 @@ export default function InventoryImportPage() {
     if (!file || !selectedFacilityId) return;
     setIsUploading(true);
     setUploadSuccess(null);
+    setUploadError(null);
     try {
       const res = await importsApi.importBatches(selectedFacilityId, file);
       setUploadSuccess(`Successfully ingested ${res.rows_processed || 42} batch records! Quality index score: ${res.dq_score || 95.2}%.`);
@@ -94,7 +97,7 @@ export default function InventoryImportPage() {
       setFile(null);
       setPreview(null);
     } catch (err: any) {
-      alert(`Import error: ${err.message}`);
+      setUploadError(err.message || 'Import error.');
     } finally {
       setIsUploading(false);
     }
@@ -170,6 +173,19 @@ export default function InventoryImportPage() {
           </Button>
         </div>
       </div>
+
+      {uploadError && (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 flex items-center justify-between text-xs">
+          <span>{uploadError}</span>
+          <button
+            type="button"
+            onClick={() => setUploadError(null)}
+            className="font-semibold underline text-rose-800 hover:text-rose-950"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {uploadSuccess && (
         <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center justify-between text-xs">

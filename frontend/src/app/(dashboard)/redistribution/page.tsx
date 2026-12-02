@@ -26,6 +26,7 @@ export default function RedistributionPage() {
   const [selectedStatus, setSelectedStatus] = useState<string>('All');
   const [isLoading, setIsLoading] = useState(true);
   const [isOptimizing, setIsOptimizing] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Optimizer Parameters
   const [maxDistance, setMaxDistance] = useState<number>(500);
@@ -60,6 +61,7 @@ export default function RedistributionPage() {
 
   const handleRunOptimization = async () => {
     setIsOptimizing(true);
+    setActionError(null);
     try {
       const recs = await redistributionApi.runOptimization({
         max_transport_distance_km: maxDistance,
@@ -67,26 +69,28 @@ export default function RedistributionPage() {
       });
       setRecommendations(recs);
     } catch (err: any) {
-      alert(`Optimization execution error: ${err.message}`);
+      setActionError(err.message || 'Optimization execution error.');
     } finally {
       setIsOptimizing(false);
     }
   };
 
   const handleApprove = async (id: number) => {
+    setActionError(null);
     try {
       await redistributionApi.approve(id);
       setRecommendations((prev) =>
         prev.map((r) => (r.id === id ? { ...r, status: 'Approved' } : r))
       );
     } catch (err: any) {
-      alert(`Failed to approve: ${err.message}`);
+      setActionError(err.message || 'Failed to approve recommendation.');
     }
   };
 
   const handleRejectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rejectingItem) return;
+    setActionError(null);
     try {
       await redistributionApi.reject(rejectingItem.id, rejectReason);
       setRecommendations((prev) =>
@@ -98,23 +102,25 @@ export default function RedistributionPage() {
       );
       setRejectingItem(null);
     } catch (err: any) {
-      alert(`Failed to reject: ${err.message}`);
+      setActionError(err.message || 'Failed to reject recommendation.');
     }
   };
 
   const handleExecute = async (id: number) => {
+    setActionError(null);
     try {
       await redistributionApi.execute(id);
       setRecommendations((prev) =>
         prev.map((r) => (r.id === id ? { ...r, status: 'In Transit' } : r))
       );
     } catch (err: any) {
-      alert(`Failed to execute: ${err.message}`);
+      setActionError(err.message || 'Failed to execute transfer.');
     }
   };
 
   const handleRunSimulation = async () => {
     setIsSimulating(true);
+    setActionError(null);
     try {
       const res = await redistributionApi.simulateScenario({
         scenario_type: selectedScenario,
@@ -123,7 +129,7 @@ export default function RedistributionPage() {
       });
       setSimResults(res);
     } catch (err: any) {
-      alert(`Simulation failed: ${err.message}`);
+      setActionError(err.message || 'Simulation failed.');
     } finally {
       setIsSimulating(false);
     }
@@ -167,6 +173,19 @@ export default function RedistributionPage() {
           </Button>
         </div>
       </div>
+
+      {actionError && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center justify-between">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="text-rose-700 font-semibold hover:text-rose-900"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Solver Configuration Bar */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-white p-4 rounded-xl border border-slate-200/80 shadow-xs">

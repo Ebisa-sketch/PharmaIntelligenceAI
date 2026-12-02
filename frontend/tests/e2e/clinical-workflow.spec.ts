@@ -1,0 +1,37 @@
+import { test, expect } from '@playwright/test';
+
+test.describe('PharmaIntelligence AI Clinical UI Workflows', () => {
+  test('landing page loads and navigates to sign in', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('link', { name: /Sign in/i }).first()).toBeVisible();
+    await page.getByRole('link', { name: /Sign in/i }).first().click();
+    await expect(page).toHaveURL(/\/login/);
+  });
+
+  test('demo login, sidebar collapse & logout, and core navigation work', async ({ page }) => {
+    await page.goto('/login');
+
+    // Fill demo admin credentials and sign in
+    await page.getByRole('button', { name: /Admin/i }).first().click();
+    await page.getByRole('button', { name: /Sign in/i }).click();
+    await expect(page).toHaveURL(/\/dashboard/);
+
+    // Verify sidebar collapse keeps logout button accessible
+    const collapseBtn = page.getByTitle('Collapse Sidebar');
+    if (await collapseBtn.isVisible()) {
+      await collapseBtn.click();
+      await expect(page.getByRole('button', { name: 'Logout' })).toBeVisible();
+      await page.getByTitle('Expand Sidebar').click();
+    }
+
+    // Navigate to NEML Medicines & verify /inventory isn't falsely active
+    await page.getByRole('link', { name: 'NEML Medicines' }).click();
+    await expect(page).toHaveURL(/\/inventory\/medicines/);
+    await expect(page.getByRole('button', { name: /Register Medicine/i })).toBeVisible();
+
+    // Navigate to Reports & verify export controls
+    await page.getByRole('link', { name: 'Reports & Analytics' }).click();
+    await expect(page).toHaveURL(/\/reports/);
+    await expect(page.getByRole('button', { name: /Inventory CSV/i })).toBeVisible();
+  });
+});
