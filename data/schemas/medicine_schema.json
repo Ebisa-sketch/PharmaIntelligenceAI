@@ -33,7 +33,7 @@
     },
     "atc_code": {
       "type": "string",
-      "pattern": "^[A-Z][0-9]{2}[A-Z][0-9]{2}$"
+      "pattern": "^[A-Z][0-9]{2}[A-Z]{2}[0-9]{2}$"
     },
     "ndc_code": {
       "type": "string"

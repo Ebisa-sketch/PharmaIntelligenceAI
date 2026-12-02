@@ -34,7 +34,8 @@ jobs:
           pip install ruff pytest pytest-cov
 
       - name: Code Formatting & Linting (Ruff)
-        run: ruff check backend/
+        working-directory: ./backend
+        run: ruff check .
 
       - name: Run Backend Unit & API Tests
         working-directory: ./backend

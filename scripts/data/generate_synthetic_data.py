@@ -57,7 +57,7 @@ def generate_data(output_dir: Path, num_records: int = 50):
 
     # 2. Inventory Records
     inventory_records = []
-    inv_id = 1000
+    inv_id = 100000
     for fac in SAMPLE_FACILITIES:
         for med in SAMPLE_MEDICINES:
             soh = random.randint(10, 2000)
@@ -88,7 +88,7 @@ def generate_data(output_dir: Path, num_records: int = 50):
 
     # 3. Batches
     batches = []
-    bat_id = 5000
+    bat_id = 500000
     for inv in inventory_records[:num_records]:
         mfg_offset = random.randint(90, 700)
         exp_offset = random.randint(30, 365)
