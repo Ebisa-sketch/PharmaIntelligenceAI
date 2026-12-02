@@ -64,3 +64,52 @@ def calculate_classification_metrics(y_true: Sequence[int], y_pred: Sequence[int
         "recall": recall,
         "f1_score": f1
     }
+
+
+def calculate_picp(
+    y_true: Sequence[float],
+    lower_bound: Sequence[float],
+    upper_bound: Sequence[float],
+) -> float:
+    """Computes Prediction Interval Coverage Probability (PICP)."""
+    y_t = np.asarray(y_true, dtype=float)
+    lo = np.asarray(lower_bound, dtype=float)
+    hi = np.asarray(upper_bound, dtype=float)
+    if len(y_t) == 0:
+        return 0.0
+    covered = (y_t >= lo) & (y_t <= hi)
+    return round(float(np.mean(covered)), 4)
+
+
+def calculate_probabilistic_metrics(
+    y_true: Sequence[int],
+    y_prob: Sequence[float],
+    threshold: float = 0.5,
+) -> Dict[str, float]:
+    """Computes PR-AUC, Brier Score, False Discovery Rate, and F1 for risk models."""
+    from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
+
+    y_t = np.asarray(y_true, dtype=int)
+    y_p = np.clip(np.asarray(y_prob, dtype=float), 0.0, 1.0)
+    y_pred = (y_p >= threshold).astype(int)
+
+    cls_metrics = calculate_classification_metrics(y_t, y_pred)
+    tp = int(np.sum((y_t == 1) & (y_pred == 1)))
+    fp = int(np.sum((y_t == 0) & (y_pred == 1)))
+    fdr = float(fp / (tp + fp)) if (tp + fp) > 0 else 0.0
+
+    brier = float(brier_score_loss(y_t, y_p)) if len(y_t) > 0 else 0.0
+    if len(np.unique(y_t)) > 1:
+        pr_auc = float(average_precision_score(y_t, y_p))
+        roc_auc = float(roc_auc_score(y_t, y_p))
+    else:
+        pr_auc = 1.0 if len(y_t) > 0 and y_t[0] == 1 else 0.0
+        roc_auc = 0.5
+
+    return {
+        **cls_metrics,
+        "pr_auc": round(pr_auc, 4),
+        "roc_auc": round(roc_auc, 4),
+        "brier_score": round(brier, 4),
+        "false_discovery_rate": round(fdr, 4),
+    }

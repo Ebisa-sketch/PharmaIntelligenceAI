@@ -1,4 +1,6 @@
 import pandas as pd
+from ml.common.metrics import calculate_picp, calculate_probabilistic_metrics
+from ml.evaluation.backtesting.rolling_origin import RollingOriginBacktester
 from ml.pipelines.training_pipeline import TrainingPipeline
 from ml.pipelines.inference_pipeline import InferencePipeline
 
@@ -38,3 +40,22 @@ def test_inference_pipeline():
     assert len(output) == 2
     # The second record with stock=5 and SS=30 should have higher stockout prob than stock=100
     assert output.iloc[1]["stockout_probability"] > output.iloc[0]["stockout_probability"]
+
+
+def test_rolling_origin_backtester_and_calibration_metrics():
+    series = [100.0, 110.0, 105.0, 115.0, 120.0, 118.0, 125.0, 130.0, 128.0, 135.0, 140.0, 138.0]
+    backtester = RollingOriginBacktester(initial_train_size=6, horizon=2, step_size=2)
+    res = backtester.evaluate(series, model_type="ensemble")
+    assert res["splits"] == 3
+    assert 0.0 <= res["picp_90"] <= 1.0
+    assert res["rmse"] >= 0.0
+    assert res["wape"] >= 0.0
+
+    # Probabilistic calibration metrics
+    y_true = [1, 1, 0, 0, 1, 0]
+    y_prob = [0.92, 0.85, 0.12, 0.18, 0.78, 0.05]
+    prob = calculate_probabilistic_metrics(y_true, y_prob)
+    assert prob["pr_auc"] > 0.9
+    assert prob["brier_score"] < 0.05
+    assert prob["false_discovery_rate"] == 0.0
+    assert calculate_picp([10, 20, 30], [8, 18, 35], [12, 22, 40]) == 0.6667

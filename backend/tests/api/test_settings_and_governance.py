@@ -63,6 +63,9 @@ def test_experiment_persistence_and_decensoring_api(
     assert run_res.status_code == 200
     created_exp = run_res.json()
     assert created_exp["horizon_days"] == 60
+    assert "picp_90" in created_exp["evaluation_metrics"]
+    assert "pr_auc" in created_exp["evaluation_metrics"]
+    assert "brier_score" in created_exp["evaluation_metrics"]
 
     list_res = client.get("/api/v1/experiments/", headers=admin_token_headers)
     assert list_res.status_code == 200
