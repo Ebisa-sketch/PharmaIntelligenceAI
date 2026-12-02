@@ -37,6 +37,10 @@ jobs:
         working-directory: ./backend
         run: ruff check .
 
+      - name: Verify Alembic Migrations
+        working-directory: ./backend
+        run: DATABASE_URL="sqlite:///./ci_migration_check.db" alembic upgrade head && rm -f ci_migration_check.db
+
       - name: Run Backend Unit & API Tests
         working-directory: ./backend
         run: pytest tests -v --cov=app --cov-report=xml
