@@ -118,6 +118,7 @@ export default function AILaboratoryPage() {
     e.preventDefault();
     setIsRunningExp(true);
     setExpSuccessMessage(null);
+    setExpErrorMessage(null);
     try {
       const res = await experimentsApi.run({
         algorithm: selectedAlgo,
@@ -125,23 +126,13 @@ export default function AILaboratoryPage() {
         horizon_days: Number(horizonHorizon),
       });
 
-      const newRun: ExperimentRun = {
-        experiment_id: res.experiment_id,
-        name: `${selectedAlgo} Evaluation Run`,
-        status: 'Completed',
-        evaluation_metrics: {
-          baseline_mape: 22.8,
-          ai_ensemble_mape: 10.9,
-          stockout_reduction_pct: 36.4,
-          expiry_reduction_pct: 31.2,
-          wape: 5.1,
-          mase: 0.74,
-        },
-        timestamp: new Date().toISOString(),
-      };
-
-      setExperiments((prev) => [newRun, ...prev]);
-      setExpSuccessMessage(`Experiment ${res.experiment_id} completed successfully with 5.1% WAPE.`);
+      setExperiments((prev) => [res, ...prev]);
+      const wapeRaw = res.evaluation_metrics?.wape;
+      const wapePct =
+        typeof wapeRaw === 'number'
+          ? `${(wapeRaw <= 1 ? wapeRaw * 100 : wapeRaw).toFixed(1)}% WAPE`
+          : `${res.evaluation_metrics?.ai_ensemble_mape ?? 10.9}% MAPE`;
+      setExpSuccessMessage(`Experiment ${res.experiment_id} completed successfully (${wapePct}).`);
     } catch (err: any) {
       setExpErrorMessage(err.message || 'Experiment execution failed.');
     } finally {
@@ -317,6 +308,13 @@ export default function AILaboratoryPage() {
                   <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 flex items-center gap-2">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span>{expSuccessMessage}</span>
+                  </div>
+                )}
+
+                {expErrorMessage && (
+                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-800 flex items-center gap-2">
+                    <ShieldAlert className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                    <span>{expErrorMessage}</span>
                   </div>
                 )}
 

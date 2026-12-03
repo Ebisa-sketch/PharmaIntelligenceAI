@@ -309,6 +309,9 @@ export interface ExperimentRun {
   experiment_id: string;
   name: string;
   status: 'Completed' | 'Running' | 'Queued' | 'Failed';
+  model_type?: string;
+  split_strategy?: string;
+  horizon_days?: number;
   evaluation_metrics: {
     baseline_mape?: number;
     ai_ensemble_mape?: number;
@@ -316,9 +319,17 @@ export interface ExperimentRun {
     expiry_reduction_pct?: number;
     feature_stability_score?: number;
     mean_explanation_latency_ms?: number;
+    rmse?: number;
+    mae?: number;
     wape?: number;
     mase?: number;
+    picp_90?: number;
+    pr_auc?: number;
+    brier_score?: number;
+    false_discovery_rate?: number;
+    cv_splits?: number;
   };
+  reproducibility?: Record<string, unknown>;
   timestamp: string;
 }
 

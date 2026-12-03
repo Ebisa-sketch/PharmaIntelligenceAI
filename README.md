@@ -94,8 +94,8 @@ The web application provides 36 fully typed, production-ready routes:
 | **AI / ML** | Time-Series & Regression | scikit-learn 1.4, Statsmodels, Custom Croston-Syntetos-Boylan |
 | | Explainability (XAI) | TreeSHAP (Lundberg & Lee) Exact Game-Theoretic Attribution |
 | | Mathematical Optimization | Google OR-Tools 9.8, SCIP Backend, PuLP MILP Solver |
-| **Testing** | Backend Tests | Pytest (62/62 Unit, API, Integration, and Lifecycle Tests) |
-| | Frontend Tests | Jest, React Testing Library, TypeScript Compiler (`tsc --noEmit`) |
+| **Testing** | Backend Tests | Pytest (Unit, API, Integration, Migration & Optimization Tests) |
+| | Frontend Tests | Node.js Test Runner (`node --test`), Playwright E2E, ESLint & `tsc --noEmit` |
 
 ---
 
@@ -159,12 +159,13 @@ Default demo credentials:
 The project features comprehensive end-to-end and unit testing pipelines:
 
 ```powershell
-# 1. Run all 62 Backend Tests (Security, AI Models, Optimization, End-to-End Clinical Flow)
+# 1. Run Backend Tests (Security, AI Models, Optimization, Migrations, E2E Clinical Flow)
 cd backend
 ..\.venv\Scripts\pytest.exe tests -v
 
-# 2. Run Frontend TypeScript Static Analysis
+# 2. Run Frontend Linter & TypeScript Static Analysis
 cd frontend
+pnpm lint
 pnpm type-check
 
 # 3. Run Frontend Unit Tests
