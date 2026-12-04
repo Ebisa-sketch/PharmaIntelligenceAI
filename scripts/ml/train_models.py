@@ -1,49 +1,79 @@
 """
 PharmaIntelligence AI - ML Model Training Pipeline
 
-Orchestrates training for:
-1. Demand Forecasting Regressors (LightGBM / Gradient Boosting)
-2. Stockout Risk Classifiers (Probabilistic Early Warning)
-3. Expiry Risk Estimators
+Orchestrates chronological training and persistence for:
+1. Demand Forecasting Regressor (HistGradientBoostingRegressor on data/processed/forecasting_features.csv)
+2. Stockout Risk Classifier (RandomForestClassifier on data/processed/stockout_features.csv)
 """
 
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sys
+from typing import Any, Dict, List
+
+FORECAST_FEATURE_COLUMNS: List[str] = [
+    "lag_1d",
+    "lag_7d",
+    "lag_14d",
+    "rolling_7d_mean",
+    "rolling_30d_mean",
+    "day_of_week",
+    "month",
+    "category_id",
+]
+
+STOCKOUT_FEATURE_COLUMNS: List[str] = [
+    "dsr_lead_ratio",
+    "safety_buffer_ratio",
+    "dsr_days",
+    "p90_mean_ratio",
+    "demand_cv",
+    "hist_stockout_rate",
+]
 
 
-def train_forecasting_model(data_path: Path, output_dir: Path):
+def train_forecasting_model(data_dir: Path, output_dir: Path) -> Dict[str, Any]:
     print("[*] Initializing Demand Forecasting model training...")
-    try:
-        import numpy as np
-        import pandas as pd
-        from sklearn.ensemble import HistGradientBoostingRegressor
-        import joblib
-    except ImportError as e:
-        print(f"[!] Required ML dependency missing: {e}", file=sys.stderr)
-        return
+    import joblib
+    import numpy as np
+    import pandas as pd
+    from sklearn.ensemble import HistGradientBoostingRegressor
 
     output_dir.mkdir(parents=True, exist_ok=True)
     model_file = output_dir / "forecasting_model.joblib"
     meta_file = output_dir / "forecasting_metadata.json"
+    dataset_path = data_dir / "forecasting_features.csv"
 
-    # Synthetic training feature setup if file does not exist
-    print("  -> Assembling feature matrix (lagged sales, rolling mean, seasonal harmonics)...")
-    np.random.seed(42)
-    n_samples = 2000
-    X = np.random.randn(n_samples, 8)
-    y = np.maximum(0, 50 + 20 * X[:, 0] + 15 * X[:, 1] + 5 * np.random.randn(n_samples))
+    if not dataset_path.exists():
+        raise FileNotFoundError(
+            f"Missing processed dataset at {dataset_path}. Run scripts/ml/prepare_training_data.py first."
+        )
 
-    model = HistGradientBoostingRegressor(max_iter=150, random_state=42)
-    split_idx = int(n_samples * 0.8)
+    df = pd.read_csv(dataset_path)
+    if "date" in df.columns:
+        df = df.sort_values(["date", "category_id"]).reset_index(drop=True)
+
+    X = df[FORECAST_FEATURE_COLUMNS].to_numpy(dtype=float)
+    y = df["target_demand"].to_numpy(dtype=float)
+
+    split_idx = int(len(df) * 0.8)
     X_train, X_test = X[:split_idx], X[split_idx:]
     y_train, y_test = y[:split_idx], y[split_idx:]
+
+    model = HistGradientBoostingRegressor(
+        max_iter=200,
+        max_leaf_nodes=31,
+        min_samples_leaf=20,
+        l2_regularization=0.1,
+        random_state=42,
+    )
     model.fit(X_train, y_train)
 
-    y_pred = np.maximum(0, model.predict(X_test))
+    y_pred = np.maximum(0.0, model.predict(X_test))
     rmse = float(np.sqrt(np.mean((y_test - y_pred) ** 2)))
     mae = float(np.mean(np.abs(y_test - y_pred)))
     wape = float(np.sum(np.abs(y_test - y_pred)) / max(1e-9, np.sum(np.abs(y_test))))
@@ -51,58 +81,118 @@ def train_forecasting_model(data_path: Path, output_dir: Path):
     joblib.dump(model, model_file)
     meta = {
         "model_type": "HistGradientBoostingRegressor",
-        "features": ["lag_1d", "lag_7d", "lag_14d", "rolling_7d_mean", "rolling_30d_mean", "day_of_week", "month", "facility_tier"],
-        "n_samples": n_samples,
+        "dataset_path": str(dataset_path),
+        "dataset_source": "External Community Pharmacy ATC Daily Series (2014-2019)",
+        "split_protocol": "80/20 Chronological Split",
+        "features": FORECAST_FEATURE_COLUMNS,
+        "n_samples": int(len(df)),
+        "train_samples": int(len(X_train)),
+        "test_samples": int(len(X_test)),
         "holdout_metrics": {
             "rmse": round(rmse, 4),
             "mae": round(mae, 4),
             "wape": round(wape, 4),
         },
+        "trained_at_utc": datetime.now(timezone.utc).isoformat(),
         "status": "trained",
     }
-    with open(meta_file, "w") as f:
-        json.dump(meta, f, indent=2)
+    meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
-    print(f"[✓] Demand Forecasting model saved to {model_file} (Holdout WAPE={wape:.1%}, RMSE={rmse:.2f})")
+    print(
+        f"[✓] Demand Forecasting model trained on {len(df)} real rows -> {model_file} "
+        f"(Holdout WAPE={wape:.1%}, RMSE={rmse:.2f}, MAE={mae:.2f})"
+    )
+    return meta
 
 
-def train_stockout_model(data_path: Path, output_dir: Path):
+def train_stockout_model(data_dir: Path, output_dir: Path) -> Dict[str, Any]:
     print("[*] Initializing Stockout Risk Classifier training...")
-    try:
-        import numpy as np
-        from sklearn.ensemble import RandomForestClassifier
-        import joblib
-    except ImportError as e:
-        print(f"[!] Required ML dependency missing: {e}", file=sys.stderr)
-        return
+    import joblib
+    import pandas as pd
+    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.metrics import brier_score_loss, f1_score, precision_score, recall_score, roc_auc_score
 
     output_dir.mkdir(parents=True, exist_ok=True)
     model_file = output_dir / "stockout_classifier.joblib"
+    meta_file = output_dir / "stockout_metadata.json"
+    dataset_path = data_dir / "stockout_features.csv"
 
-    np.random.seed(42)
-    n_samples = 1500
-    # Features: [days_of_supply, lead_time, lead_time_std, buffer_depletion_velocity, is_reordered]
-    X = np.random.uniform(low=0.1, high=30.0, size=(n_samples, 5))
-    # Risk is high when days_of_supply < lead_time
-    y = (X[:, 0] < X[:, 1] * 1.2).astype(int)
+    if not dataset_path.exists():
+        raise FileNotFoundError(
+            f"Missing processed dataset at {dataset_path}. Run scripts/ml/prepare_training_data.py first."
+        )
 
-    clf = RandomForestClassifier(n_estimators=100, max_depth=6, random_state=42)
-    clf.fit(X, y)
+    df = pd.read_csv(dataset_path)
+    if "transaction_date" in df.columns:
+        df = df.sort_values("transaction_date").reset_index(drop=True)
+
+    X = df[STOCKOUT_FEATURE_COLUMNS].to_numpy(dtype=float)
+    y = df["is_stockout"].to_numpy(dtype=int)
+
+    split_idx = int(len(df) * 0.8)
+    X_train, X_test = X[:split_idx], X[split_idx:]
+    y_train, y_test = y[:split_idx], y[split_idx:]
+
+    clf = RandomForestClassifier(
+        n_estimators=150,
+        max_depth=6,
+        min_samples_leaf=5,
+        class_weight="balanced",
+        random_state=42,
+    )
+    clf.fit(X_train, y_train)
+
+    y_pred = clf.predict(X_test)
+    y_prob = clf.predict_proba(X_test)[:, 1]
+    roc_auc = float(roc_auc_score(y_test, y_prob)) if len(set(y_test)) > 1 else 1.0
+
+    metrics = {
+        "precision": round(float(precision_score(y_test, y_pred, zero_division=0)), 4),
+        "recall": round(float(recall_score(y_test, y_pred, zero_division=0)), 4),
+        "f1_score": round(float(f1_score(y_test, y_pred, zero_division=0)), 4),
+        "roc_auc": round(roc_auc, 4),
+        "brier_score": round(float(brier_score_loss(y_test, y_prob)), 4),
+    }
 
     joblib.dump(clf, model_file)
-    print(f"[✓] Stockout Risk Classifier saved to {model_file}")
+    meta = {
+        "model_type": "RandomForestClassifier",
+        "dataset_path": str(dataset_path),
+        "dataset_source": "Ethiopian Multi-Facility Supply Chain Ledger (24-month cohort)",
+        "split_protocol": "80/20 Chronological Split",
+        "features": STOCKOUT_FEATURE_COLUMNS,
+        "n_samples": int(len(df)),
+        "train_samples": int(len(X_train)),
+        "test_samples": int(len(X_test)),
+        "positive_rate": round(float(y.mean()), 4),
+        "holdout_metrics": metrics,
+        "trained_at_utc": datetime.now(timezone.utc).isoformat(),
+        "status": "trained",
+    }
+    meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+
+    print(
+        f"[✓] Stockout Risk Classifier trained on {len(df)} facility-month rows -> {model_file} "
+        f"(ROC-AUC={metrics['roc_auc']:.3f}, F1={metrics['f1_score']:.3f}, Brier={metrics['brier_score']:.3f})"
+    )
+    return meta
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Train PharmaIntelligence AI machine learning models")
     parser.add_argument("--module", choices=["all", "forecasting", "stockout"], default="all")
+    parser.add_argument("--data-dir", type=Path, default=Path("data/processed"))
     parser.add_argument("--artifacts-dir", type=Path, default=Path("models/artifacts"))
     args = parser.parse_args()
 
-    if args.module in ["all", "forecasting"]:
-        train_forecasting_model(Path("data/processed"), args.artifacts_dir / "forecasting")
-    if args.module in ["all", "stockout"]:
-        train_stockout_model(Path("data/processed"), args.artifacts_dir / "stockout")
+    try:
+        if args.module in ["all", "forecasting"]:
+            train_forecasting_model(args.data_dir, args.artifacts_dir / "forecasting")
+        if args.module in ["all", "stockout"]:
+            train_stockout_model(args.data_dir, args.artifacts_dir / "stockout")
+    except ImportError as e:
+        print(f"[!] Required ML dependency missing: {e}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

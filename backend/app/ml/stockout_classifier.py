@@ -13,19 +13,47 @@ Reference: docs/06-ai-documentation/stockout-risk-methodology.md
 """
 
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any, Dict, List, Optional
+import joblib
 import numpy as np
 from sklearn.ensemble import RandomForestClassifier
 
 
+DEFAULT_STOCKOUT_ARTIFACT = (
+    Path(__file__).resolve().parent.parent.parent.parent
+    / "models"
+    / "artifacts"
+    / "stockout"
+    / "stockout_classifier.joblib"
+)
+
+
 class StockoutRiskClassifier:
-    def __init__(self):
-        # Initialize internal calibrated classifier
+    def __init__(self, artifact_path: Optional[Path] = None):
+        self.artifact_path = artifact_path or DEFAULT_STOCKOUT_ARTIFACT
         self.model = RandomForestClassifier(
             n_estimators=50, max_depth=5, random_state=42
         )
         self._is_trained = False
-        self._bootstrap_model()
+        self.loaded_from_artifact = False
+        if not self._load_artifact():
+            self._bootstrap_model()
+
+    def _load_artifact(self) -> bool:
+        """Loads persisted dataset-trained classifier artifact if compatible (6 features)."""
+        if not self.artifact_path.exists():
+            return False
+        try:
+            loaded = joblib.load(self.artifact_path)
+            if getattr(loaded, "n_features_in_", None) == 6 and hasattr(loaded, "predict_proba"):
+                self.model = loaded
+                self._is_trained = True
+                self.loaded_from_artifact = True
+                return True
+        except Exception:
+            return False
+        return False
 
     def _bootstrap_model(self):
         """Pre-fits model on synthetic operational scenarios so it can predict immediately."""

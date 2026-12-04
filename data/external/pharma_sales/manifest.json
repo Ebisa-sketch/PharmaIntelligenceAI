@@ -1,0 +1,16 @@
+{
+  "salesdaily.csv": {
+    "source": "https://raw.githubusercontent.com/nelson-liu/Sales-Prediction-for-Pharmaceutical-Distribution-Companies-by-Time-Series-Analysis/master/salesdaily.csv",
+    "bytes": 117854,
+    "rows_including_header": 2107,
+    "sha256": "49e4f1c5c3daf5220fdda10785256dba5ff89c1ec18703e5ad676b7449d55b2e",
+    "recorded_at_utc": "2026-12-04T17:53:12.453289+00:00"
+  },
+  "salesmonthly.csv": {
+    "source": "Derived from salesdaily.csv monthly resample",
+    "bytes": 4342,
+    "rows_including_header": 71,
+    "sha256": "015f608f0c5a6713b3ffd4387870ffb78d50807df8388625ab4ca18161bc800d",
+    "recorded_at_utc": "2026-12-04T17:53:12.470237+00:00"
+  }
+}
