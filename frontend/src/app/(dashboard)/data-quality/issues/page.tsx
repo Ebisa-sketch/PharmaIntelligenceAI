@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useCallback, useState, useEffect } from 'react';
 import { 
   CheckCircle2, 
   AlertTriangle, 
@@ -33,11 +33,7 @@ export default function DataQualityIssuesPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
-  useEffect(() => {
-    loadData();
-  }, [selectedFacility, selectedSeverity]);
-
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
       const [facs, issuesData] = await Promise.all([
@@ -54,7 +50,11 @@ export default function DataQualityIssuesPage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [selectedFacility, selectedSeverity]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
 
   const handleResolve = async (issueId: number) => {
     try {

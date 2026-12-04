@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useCallback, useState, useEffect } from 'react';
 import Link from 'next/link';
 import { 
   Network, 
@@ -53,11 +53,7 @@ export default function RedistributionRecommendationsPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
-  useEffect(() => {
-    loadData();
-  }, [selectedFacility]);
-
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
       const [facs, props] = await Promise.all([
@@ -71,7 +67,11 @@ export default function RedistributionRecommendationsPage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [selectedFacility]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
 
   const handleRunOptimizer = async () => {
     setIsOptimizing(true);

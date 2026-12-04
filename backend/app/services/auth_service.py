@@ -3,7 +3,7 @@ from typing import Optional
 from jose import JWTError, jwt
 from sqlalchemy.orm import Session
 from app.core.config import settings
-from app.core.security import verify_password, create_access_token
+from app.core.security import verify_password, create_access_token, create_refresh_token
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth import Token, UserSummary
@@ -37,6 +37,9 @@ class AuthService:
             role=role_name,
             facility_id=user.facility_id,
         )
+
+    def create_refresh_token_for_user(self, user: User) -> str:
+        return create_refresh_token(subject=str(user.id))
 
     def refresh_token(self, token_str: str) -> Optional[Token]:
         try:

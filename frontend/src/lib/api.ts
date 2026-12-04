@@ -70,8 +70,49 @@ export function setStoredUser(user: User): void {
   localStorage.setItem(USER_KEY, JSON.stringify(user));
 }
 
-// Universal fetch wrapper
-async function apiRequest<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+let refreshInFlight: Promise<string | null> | null = null;
+
+async function tryRefreshAccessToken(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    try {
+      const currentToken = getStoredToken();
+      const resp = await fetch(`${API_BASE_URL}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: currentToken ? JSON.stringify({ token: currentToken }) : undefined,
+      });
+      if (!resp.ok) {
+        return null;
+      }
+      const data = (await resp.json()) as AuthToken;
+      if (data?.access_token) {
+        setStoredToken(data.access_token);
+        return data.access_token;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
+// Universal fetch wrapper with transparent HttpOnly refresh-token retry
+async function apiRequest<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  allowRefresh = true
+): Promise<T> {
   const token = getStoredToken();
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -90,8 +131,16 @@ async function apiRequest<T>(endpoint: string, options: RequestInit = {}): Promi
 
   const response = await fetch(url, {
     ...options,
+    credentials: 'include',
     headers,
   });
+
+  if (response.status === 401 && allowRefresh && !endpoint.startsWith('/auth/')) {
+    const refreshedToken = await tryRefreshAccessToken();
+    if (refreshedToken) {
+      return apiRequest<T>(endpoint, options, false);
+    }
+  }
 
   if (!response.ok) {
     let errorMessage = `HTTP error ${response.status}`;
@@ -111,13 +160,32 @@ async function apiRequest<T>(endpoint: string, options: RequestInit = {}): Promi
   return response.json();
 }
 
+async function apiBlobRequest(endpoint: string): Promise<Blob> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    headers,
+    credentials: 'include',
+  });
+  if (!response.ok) {
+    throw new Error(`Export failed: ${response.status} ${response.statusText}`);
+  }
+  return response.blob();
+}
+
 async function apiTextRequest(endpoint: string): Promise<string> {
   const token = getStoredToken();
   const headers: Record<string, string> = {};
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
   }
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, { headers });
+  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    headers,
+    credentials: 'include',
+  });
   if (!response.ok) {
     throw new Error(`Export failed: ${response.status} ${response.statusText}`);
   }
@@ -1369,6 +1437,11 @@ export const reportsApi = {
   async exportTransfersCsv(statusFilter?: string): Promise<string> {
     const query = statusFilter ? `?status_filter=${encodeURIComponent(statusFilter)}` : '';
     return await apiTextRequest(`/reports/export/transfers${query}`);
+  },
+
+  async exportExecutivePdf(facilityId?: number): Promise<Blob> {
+    const query = facilityId ? `?facility_id=${facilityId}` : '';
+    return await apiBlobRequest(`/reports/export/pdf${query}`);
   },
 };
 

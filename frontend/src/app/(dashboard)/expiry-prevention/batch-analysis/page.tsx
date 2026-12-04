@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useCallback, useState, useEffect } from 'react';
 import { 
   Clock, 
   AlertTriangle, 
@@ -30,11 +30,7 @@ export default function ExpiryBatchAnalysisPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
 
-  useEffect(() => {
-    loadData();
-  }, [selectedFacility]);
-
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
       const [facs, batchData] = await Promise.all([
@@ -48,7 +44,11 @@ export default function ExpiryBatchAnalysisPage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [selectedFacility]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
 
   const filteredBatches = batches.filter(batch => {
     const term = searchQuery.toLowerCase();

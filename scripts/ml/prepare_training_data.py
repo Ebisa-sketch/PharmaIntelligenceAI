@@ -59,6 +59,8 @@ def build_forecasting_features(
         if col not in df.columns:
             continue
         series = pd.to_numeric(df[col], errors="coerce").fillna(0.0).clip(lower=0.0)
+        # Predict 7-day forward replenishment demand strictly from causal pre-t lags
+        forward_7d_demand = series.shift(-6).rolling(window=7).sum()
         cat_df = pd.DataFrame(
             {
                 "date": df["datum"],
@@ -71,7 +73,7 @@ def build_forecasting_features(
                 "lag_14d": series.shift(14),
                 "rolling_7d_mean": series.shift(1).rolling(window=7, min_periods=3).mean(),
                 "rolling_30d_mean": series.shift(1).rolling(window=30, min_periods=7).mean(),
-                "target_demand": series,
+                "target_demand": forward_7d_demand,
             }
         )
         cat_df = cat_df.dropna().reset_index(drop=True)

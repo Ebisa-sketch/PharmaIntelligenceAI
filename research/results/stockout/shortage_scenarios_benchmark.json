@@ -1,0 +1,66 @@
+{
+  "scenario": {
+    "scenario_id": "EPIDEMIC_SURGE",
+    "description": "Sudden 2.5x demand spike across designated therapeutic classes.",
+    "affected_products": [
+      "AMX500",
+      "COARTEM"
+    ],
+    "demand_multiplier": 2.2,
+    "supply_reduction_factor": 0.0
+  },
+  "baseline": {
+    "total_service_level": 0.6584,
+    "total_stockout_events": 50,
+    "total_unmet_units": 1475.6,
+    "total_expired_units": 0.0,
+    "total_operational_cost": 83046.0,
+    "cost_breakdown": {
+      "holding": 7966.0,
+      "stockout": 73780.0,
+      "disposal": 0.0,
+      "ordering": 1300.0
+    },
+    "horizon_days_simulated": 60
+  },
+  "optimized": {
+    "total_service_level": 0.8125,
+    "total_stockout_events": 27,
+    "total_unmet_units": 810.0,
+    "total_expired_units": 0.0,
+    "total_operational_cost": 50411.4,
+    "cost_breakdown": {
+      "holding": 8411.4,
+      "stockout": 40500.0,
+      "disposal": 0.0,
+      "ordering": 1500.0
+    },
+    "horizon_days_simulated": 60
+  },
+  "comparison": [
+    {
+      "Metric": "total_service_level",
+      "Heuristic_Baseline": 0.6584,
+      "Optimized_MILP": 0.8125,
+      "Improvement_Pct": 23.41
+    },
+    {
+      "Metric": "total_stockout_events",
+      "Heuristic_Baseline": 50.0,
+      "Optimized_MILP": 27.0,
+      "Improvement_Pct": 46.0
+    },
+    {
+      "Metric": "total_expired_units",
+      "Heuristic_Baseline": 0.0,
+      "Optimized_MILP": 0.0,
+      "Improvement_Pct": 0.0
+    },
+    {
+      "Metric": "total_operational_cost",
+      "Heuristic_Baseline": 83046.0,
+      "Optimized_MILP": 50411.4,
+      "Improvement_Pct": 39.3
+    }
+  ]
+}

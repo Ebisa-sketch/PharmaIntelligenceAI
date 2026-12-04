@@ -1,7 +1,7 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import get_current_admin, get_current_user
+from app.api.dependencies import get_client_ip, get_current_admin, get_current_user
 from app.database.session import get_db
 from app.models.system_setting import SystemConfiguration
 from app.models.user import User
@@ -33,6 +33,7 @@ def get_system_settings(
 @router.put("/", response_model=SystemSettingsResponse, summary="Update global system settings")
 def update_system_settings(
     settings_in: SystemSettingsUpdate,
+    request: Request,
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
@@ -50,6 +51,7 @@ def update_system_settings(
         entity_type="SystemConfiguration",
         user_id=admin.id,
         entity_id=str(config.id),
+        ip_address=get_client_ip(request),
         details=update_data,
     )
     return config

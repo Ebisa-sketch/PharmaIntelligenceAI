@@ -1,8 +1,8 @@
 import csv
 import io
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any, Dict, Optional
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.facility import Facility
@@ -11,6 +11,7 @@ from app.models.inventory import Inventory
 from app.models.batch import Batch
 from app.models.recommendation import RedistributionRecommendation
 from app.api.dependencies import (
+    get_client_ip,
     get_current_user,
     check_facility_access,
     has_cross_facility_access,
@@ -19,6 +20,7 @@ from app.api.dependencies import (
 from app.models.user import User
 from app.services.data_quality_service import DataQualityService
 from app.services.audit_service import AuditService
+from app.services.pdf_export import build_executive_pdf
 
 router = APIRouter()
 
@@ -357,5 +359,98 @@ def export_transfers_csv(
         content=output.getvalue(),
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=lateral_transfers_report.csv"},
+    )
+
+
+@router.get("/export/pdf")
+def export_executive_pdf(
+    request: Request,
+    facility_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Exports an executive pharmaceutical supply-chain PDF summary (FR-11.1, FR-11.2)."""
+    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
+
+    fac_query = db.query(Facility)
+    inv_query = db.query(Inventory)
+    batch_query = db.query(Batch).filter(Batch.status == "Active")
+    rec_query = db.query(RedistributionRecommendation).filter(
+        RedistributionRecommendation.status == "Pending"
+    )
+
+    scope_label = "National Multi-Facility Network"
+    if scoped_facility_id is not None:
+        fac = db.get(Facility, scoped_facility_id)
+        scope_label = f"{fac.name} ({fac.region})" if fac else f"Facility #{scoped_facility_id}"
+        fac_query = fac_query.filter(Facility.id == scoped_facility_id)
+        inv_query = inv_query.filter(Inventory.facility_id == scoped_facility_id)
+        batch_query = batch_query.filter(Batch.facility_id == scoped_facility_id)
+        rec_query = rec_query.filter(
+            (RedistributionRecommendation.source_facility_id == scoped_facility_id)
+            | (RedistributionRecommendation.target_facility_id == scoped_facility_id)
+        )
+
+    facilities = fac_query.all()
+    inventories = inv_query.all()
+    batches = batch_query.all()
+    pending_recs = rec_query.all()
+
+    stockouts = [i for i in inventories if i.stock_status == "Stockout"]
+    understocked = [i for i in inventories if i.stock_status == "Understocked"]
+    near_expiry = [
+        b for b in batches
+        if b.expiry_date and (b.expiry_date - date.today()).days <= 90 and b.quantity_remaining > 0
+    ]
+
+    dq_service = DataQualityService(db)
+    dqi_scores = [
+        dq_service.assess_facility_data_quality(f.id, persist_issues=False)["dqi_score"]
+        for f in facilities
+    ]
+    avg_dqi = round(sum(dqi_scores) / len(dqi_scores), 1) if dqi_scores else 100.0
+    generated_at = datetime.now(timezone.utc).isoformat()
+
+    lines = [
+        f"Scope: {scope_label}",
+        f"Generated UTC: {generated_at}",
+        f"Authorized User: {current_user.email}",
+        "",
+        "1. OBSERVED INVENTORY & DATA QUALITY METRICS",
+        f"   - Monitored Facilities: {len(facilities)}",
+        f"   - Total Tracked SKU-Facility Lines: {len(inventories)}",
+        f"   - Active Monitored Batches: {len(batches)}",
+        f"   - Average Data Quality Index (DQI): {avg_dqi}%",
+        "",
+        "2. ADVISORY RISK & REDISTRIBUTION INDICATORS (MODEL-ASSISTED)",
+        f"   - Critical Stockout Lines: {len(stockouts)}",
+        f"   - Understocked Watchlist Lines: {len(understocked)}",
+        f"   - Batches Expiring <= 90 Days: {len(near_expiry)}",
+        f"   - Pending Redistribution Proposals: {len(pending_recs)}",
+        "",
+        "3. GOVERNANCE & CONFIDENTIALITY NOTICE (FR-11.2)",
+        "   Decision-support analytics distinguish observed bin-card records from",
+        "   advisory ML estimates. All transfer proposals require pharmacist sign-off.",
+        "   Handle according to regional MoH / EPSS facility data confidentiality rules.",
+    ]
+
+    pdf_bytes = build_executive_pdf(
+        title="PharmaIntelligence AI - Executive Supply Dossier",
+        lines=lines,
+    )
+
+    AuditService.log_action(
+        db,
+        action="EXPORT_REPORT_PDF",
+        entity_type="ExecutiveReport",
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
+        details={"facility_id": scoped_facility_id, "dqi": avg_dqi},
+    )
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": "attachment; filename=executive_supply_dossier.pdf"},
     )
 

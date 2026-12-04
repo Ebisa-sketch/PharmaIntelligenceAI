@@ -1,10 +1,10 @@
 from typing import Any, Dict, List
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.repositories.user_repository import UserRepository
 from app.schemas.user import RoleResponse, UserCreate, UserResponse, UserUpdate
-from app.api.dependencies import get_current_admin, get_current_user
+from app.api.dependencies import get_client_ip, get_current_admin, get_current_user
 from app.models.user import User
 from app.services.audit_service import AuditService
 
@@ -35,6 +35,7 @@ def list_users(
 @router.post("/", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 def create_user(
     user_in: UserCreate,
+    request: Request,
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
@@ -52,6 +53,7 @@ def create_user(
         entity_type="User",
         user_id=admin.id,
         entity_id=str(created.id),
+        ip_address=get_client_ip(request),
         details={"email": created.email, "role_id": created.role_id, "facility_id": created.facility_id},
     )
     return created
@@ -74,6 +76,7 @@ def get_user(
 def update_user(
     user_id: int,
     user_in: UserUpdate,
+    request: Request,
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
@@ -89,6 +92,7 @@ def update_user(
         entity_type="User",
         user_id=admin.id,
         entity_id=str(updated.id),
+        ip_address=get_client_ip(request),
         details=user_in.model_dump(exclude_unset=True, exclude={"password"}),
     )
     return updated
@@ -97,6 +101,7 @@ def update_user(
 @router.delete("/{user_id}", summary="Deactivate user account")
 def delete_user(
     user_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ) -> Dict[str, Any]:
@@ -113,6 +118,7 @@ def delete_user(
         entity_type="User",
         user_id=admin.id,
         entity_id=str(db_user.id),
+        ip_address=get_client_ip(request),
         details={"email": db_user.email},
     )
     return {"status": "success", "message": f"User '{db_user.email}' deactivated successfully."}

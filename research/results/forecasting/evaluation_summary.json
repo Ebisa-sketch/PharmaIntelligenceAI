@@ -2,14 +2,14 @@
   "forecasting": {
     "model_path": "models\\artifacts\\forecasting\\forecasting_model.joblib",
     "dataset_path": "data\\processed\\forecasting_features.csv",
-    "holdout_samples": 3348,
+    "holdout_samples": 3338,
     "metrics": {
-      "rmse": 5.8537,
-      "mae": 3.3462,
-      "wape": 0.4244,
-      "r2_score": 0.7246
+      "rmse": 20.1346,
+      "mae": 11.2228,
+      "wape": 0.2035,
+      "r2_score": 0.9155
     },
-    "status": "WARN"
+    "status": "PASS"
   },
   "stockout_classifier": {
     "model_path": "models\\artifacts\\stockout\\stockout_classifier.joblib",

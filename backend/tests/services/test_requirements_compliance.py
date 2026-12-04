@@ -5,8 +5,11 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_client_ip
 from app.core.exceptions import UnauthorizedActionException
-from app.models import AuditLog, Batch, Facility, Inventory, Medicine, RedistributionRecommendation
+from app.core.security import create_refresh_token
+from app.models import AuditLog, Batch, Facility, Inventory, Medicine, RedistributionRecommendation, User
+from app.services.auth_service import AuthService
 from app.services.import_service import ImportService
+from app.services.pdf_export import build_executive_pdf
 from app.services.redistribution_service import RedistributionService
 from app.services.stockout_service import StockoutService
 
@@ -196,3 +199,33 @@ def test_get_client_ip_helper():
     req_direct = SimpleNamespace(headers={}, client=SimpleNamespace(host="10.0.0.5"))
     assert get_client_ip(req_direct) == "10.0.0.5"
     assert get_client_ip(None) is None
+
+
+def test_refresh_token_rotation_and_pdf_export(db_session: Session):
+    """FR-01.2 & FR-11.1/11.2: Refresh token issuance/verification & valid PDF dossier generation."""
+    user = db_session.query(User).first()
+    assert user is not None
+
+    auth_svc = AuthService(db_session)
+    refresh_jwt = auth_svc.create_refresh_token_for_user(user)
+    assert refresh_jwt
+    rotated = auth_svc.refresh_token(refresh_jwt)
+    assert rotated is not None
+    assert rotated.user_id == user.id
+    assert rotated.access_token
+
+    explicit_refresh = create_refresh_token(subject=str(user.id))
+    assert auth_svc.refresh_token(explicit_refresh) is not None
+    assert auth_svc.refresh_token("invalid.token.string") is None
+
+    pdf_bytes = build_executive_pdf(
+        title="PharmaIntelligence AI - Executive Supply Dossier",
+        lines=[
+            "Scope: Tikur Anbessa Specialized Hospital",
+            "Confidentiality Notice: Decision-support analytics only.",
+        ],
+    )
+    assert pdf_bytes.startswith(b"%PDF-1.4")
+    assert b"%%EOF" in pdf_bytes
+    assert b"PharmaIntelligence AI" in pdf_bytes
+

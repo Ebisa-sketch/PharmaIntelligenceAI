@@ -1,0 +1,66 @@
+{
+  "scenario": {
+    "scenario_id": "COLD_CHAIN_EXCURSION",
+    "description": "Temperature breach during regional transport reduces remaining shelf life.",
+    "shelf_life_reduction_pct": 0.5,
+    "affected_batches": [
+      "BATCH-INS-01",
+      "BATCH-OXY-02"
+    ]
+  },
+  "reduced_shelf_life_days": 30,
+  "baseline": {
+    "total_service_level": 0.9491,
+    "total_stockout_events": 7,
+    "total_unmet_units": 110.0,
+    "total_expired_units": 44.0,
+    "total_operational_cost": 17544.0,
+    "cost_breakdown": {
+      "holding": 10924.0,
+      "stockout": 5500.0,
+      "disposal": 220.0,
+      "ordering": 900.0
+    },
+    "horizon_days_simulated": 60
+  },
+  "optimized": {
+    "total_service_level": 1.0,
+    "total_stockout_events": 0,
+    "total_unmet_units": 0.0,
+    "total_expired_units": 0.0,
+    "total_operational_cost": 14384.0,
+    "cost_breakdown": {
+      "holding": 13284.0,
+      "stockout": 0.0,
+      "disposal": 0.0,
+      "ordering": 1100.0
+    },
+    "horizon_days_simulated": 60
+  },
+  "comparison": [
+    {
+      "Metric": "total_service_level",
+      "Heuristic_Baseline": 0.9491,
+      "Optimized_MILP": 1.0,
+      "Improvement_Pct": 5.36
+    },
+    {
+      "Metric": "total_stockout_events",
+      "Heuristic_Baseline": 7.0,
+      "Optimized_MILP": 0.0,
+      "Improvement_Pct": 100.0
+    },
+    {
+      "Metric": "total_expired_units",
+      "Heuristic_Baseline": 44.0,
+      "Optimized_MILP": 0.0,
+      "Improvement_Pct": 100.0
+    },
+    {
+      "Metric": "total_operational_cost",
+      "Heuristic_Baseline": 17544.0,
+      "Optimized_MILP": 14384.0,
+      "Improvement_Pct": 18.01
+    }
+  ]
+}

@@ -1,8 +1,8 @@
 from typing import Any, Dict, List
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 from app.database.session import get_db
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_client_ip, get_current_user
 from app.models.user import User
 from app.services.experiment_service import ExperimentService
 from app.services.audit_service import AuditService
@@ -46,6 +46,7 @@ def get_benchmarks(
 @router.post("/run", summary="Trigger reproducible AI benchmark experiment")
 def run_experiment(
     payload: Dict[str, Any],
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -58,6 +59,7 @@ def run_experiment(
         entity_type="ModelExperiment",
         user_id=current_user.id,
         entity_id=result["experiment_id"],
+        ip_address=get_client_ip(request),
         details={"model_type": result["model_type"], "horizon_days": result["horizon_days"]},
     )
     return result

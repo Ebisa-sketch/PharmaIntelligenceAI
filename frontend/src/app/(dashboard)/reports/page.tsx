@@ -234,6 +234,30 @@ export default function ReportsPage() {
     }
   };
 
+  const handleDownloadPDF = async () => {
+    setIsExporting(true);
+    setExportMessage(null);
+    const currentFacilityName = facilities.find((f) => f.id === selectedFacility)?.name || 'Facility';
+    const filename = `Executive_Dossier_${currentFacilityName.replace(/\s+/g, '_')}_${Date.now()}.pdf`;
+    try {
+      const pdfBlob = await reportsApi.exportExecutivePdf(selectedFacility);
+      const url = URL.createObjectURL(pdfBlob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      setExportMessage(`Exported PDF executive dossier (${filename}).`);
+    } catch {
+      setExportMessage('Backend PDF unavailable; opening printable Executive Dossier view.');
+      setIsPrintModalOpen(true);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const reportsList = [
     {
       id: 'REP-01',
@@ -293,6 +317,15 @@ export default function ReportsPage() {
           >
             <Printer className="w-3.5 h-3.5 mr-1.5 text-blue-600" />
             Executive Dossier
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={isExporting}
+            onClick={handleDownloadPDF}
+          >
+            <Download className="w-3.5 h-3.5 mr-1.5 text-indigo-600" />
+            Download PDF
           </Button>
           <Button
             variant="outline"

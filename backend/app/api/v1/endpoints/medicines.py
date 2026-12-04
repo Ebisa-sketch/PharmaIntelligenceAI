@@ -1,10 +1,10 @@
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.repositories.medicine_repository import MedicineRepository
 from app.schemas.medicine import MedicineCreate, MedicineResponse, MedicineUpdate
-from app.api.dependencies import get_current_user, get_current_admin
+from app.api.dependencies import get_client_ip, get_current_user, get_current_admin
 from app.models.user import User
 from app.services.audit_service import AuditService
 
@@ -27,6 +27,7 @@ def list_medicines(
 @router.post("/", response_model=MedicineResponse, status_code=status.HTTP_201_CREATED)
 def create_medicine(
     med_in: MedicineCreate,
+    request: Request,
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
@@ -44,6 +45,7 @@ def create_medicine(
         entity_type="Medicine",
         user_id=admin.id,
         entity_id=str(created.id),
+        ip_address=get_client_ip(request),
         details={"code": created.code, "name": created.name},
     )
     return created
@@ -66,6 +68,7 @@ def get_medicine(
 def update_medicine(
     medicine_id: int,
     med_in: MedicineUpdate,
+    request: Request,
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
@@ -87,6 +90,7 @@ def update_medicine(
         entity_type="Medicine",
         user_id=admin.id,
         entity_id=str(updated.id),
+        ip_address=get_client_ip(request),
         details=med_in.model_dump(exclude_unset=True),
     )
     return updated

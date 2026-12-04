@@ -1,10 +1,10 @@
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.repositories.facility_repository import FacilityRepository
 from app.schemas.facility import FacilityCreate, FacilityResponse, FacilityUpdate
-from app.api.dependencies import get_current_user, get_current_admin
+from app.api.dependencies import get_client_ip, get_current_user, get_current_admin
 from app.models.user import User
 from app.services.audit_service import AuditService
 
@@ -27,6 +27,7 @@ def list_facilities(
 @router.post("/", response_model=FacilityResponse, status_code=status.HTTP_201_CREATED)
 def create_facility(
     facility_in: FacilityCreate,
+    request: Request,
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
@@ -44,6 +45,7 @@ def create_facility(
         entity_type="Facility",
         user_id=admin.id,
         entity_id=str(created.id),
+        ip_address=get_client_ip(request),
         details={"code": created.code, "name": created.name},
     )
     return created
@@ -66,6 +68,7 @@ def get_facility(
 def update_facility(
     facility_id: int,
     facility_in: FacilityUpdate,
+    request: Request,
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
@@ -87,6 +90,7 @@ def update_facility(
         entity_type="Facility",
         user_id=admin.id,
         entity_id=str(updated.id),
+        ip_address=get_client_ip(request),
         details=facility_in.model_dump(exclude_unset=True),
     )
     return updated

@@ -3,17 +3,18 @@ import { test, expect } from '@playwright/test';
 test.describe('PharmaIntelligence AI Clinical UI Workflows', () => {
   test('landing page loads and navigates to sign in', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByRole('link', { name: /Sign in/i }).first()).toBeVisible();
-    await page.getByRole('link', { name: /Sign in/i }).first().click();
+    await expect(page.getByRole('button', { name: '30d' })).toBeVisible();
+    await expect(page.getByRole('link', { name: /Sign In/i }).first()).toBeVisible();
+    await page.getByRole('link', { name: /Sign In/i }).first().click();
     await expect(page).toHaveURL(/\/login/);
   });
 
-  test('demo login, sidebar collapse & logout, and core navigation work', async ({ page }) => {
+  test('demo login, sidebar collapse & logout, and core clinical modules work', async ({ page }) => {
     await page.goto('/login');
 
     // Fill demo admin credentials and sign in
     await page.getByRole('button', { name: /Admin/i }).first().click();
-    await page.getByRole('button', { name: /Sign in/i }).click();
+    await page.getByRole('button', { name: /Authenticate & Launch/i }).click();
     await expect(page).toHaveURL(/\/dashboard/);
 
     // Verify sidebar collapse keeps logout button accessible
@@ -29,9 +30,18 @@ test.describe('PharmaIntelligence AI Clinical UI Workflows', () => {
     await expect(page).toHaveURL(/\/inventory\/medicines/);
     await expect(page.getByRole('button', { name: /Register Medicine/i })).toBeVisible();
 
-    // Navigate to Reports & verify export controls
+    // Verify Stockout Intelligence Data Insufficient filter & page render
+    await page.goto('/stockout-intelligence');
+    await expect(page.getByText(/Stockout Risk Intelligence/i)).toBeVisible();
+
+    // Verify AI Lab experiment launcher
+    await page.goto('/ai-laboratory/experiments');
+    await expect(page.getByRole('button', { name: /Run Benchmark/i })).toBeVisible();
+
+    // Navigate to Reports & verify CSV and PDF export controls
     await page.getByRole('link', { name: 'Reports & Analytics' }).click();
     await expect(page).toHaveURL(/\/reports/);
     await expect(page.getByRole('button', { name: /Inventory CSV/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Download PDF/i })).toBeVisible();
   });
 });

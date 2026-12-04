@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -129,11 +129,7 @@ export default function DashboardOverviewPage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Load initial data
-  useEffect(() => {
-    loadDashboardData();
-  }, [selectedFacilityId]);
-
-  const loadDashboardData = async () => {
+  const loadDashboardData = useCallback(async () => {
     setIsRefreshing(true);
     try {
       const facilityParam = selectedFacilityId === 'all' ? 1 : selectedFacilityId;
@@ -161,7 +157,11 @@ export default function DashboardOverviewPage() {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  };
+  }, [selectedFacilityId]);
+
+  useEffect(() => {
+    loadDashboardData();
+  }, [loadDashboardData]);
 
   // Filtered facility health distribution
   const filteredFacilityStock = useMemo(() => {

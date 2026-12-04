@@ -1,7 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from typing import Optional
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.database.session import get_db
 from app.services.auth_service import AuthService
 from app.services.audit_service import AuditService
@@ -11,14 +13,30 @@ from app.models.user import User
 
 router = APIRouter()
 
+REFRESH_COOKIE_NAME = "pharmaintelligence_refresh_token"
+REFRESH_COOKIE_MAX_AGE = 7 * 24 * 60 * 60
+
+
+def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value=refresh_token,
+        httponly=True,
+        samesite="lax",
+        secure=(settings.ENVIRONMENT.lower() == "production"),
+        max_age=REFRESH_COOKIE_MAX_AGE,
+        path="/",
+    )
+
 
 @router.post("/login", response_model=Token, summary="OAuth2 standard login")
 def login(
     request: Request,
+    response: Response,
     form_data: OAuth2PasswordRequestForm = Depends(),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    """OAuth2 compatible token login, getting an access token for future requests."""
+    """OAuth2 compatible token login issuing access token + HttpOnly refresh cookie."""
     service = AuthService(db)
     user = service.authenticate_user(form_data.username, form_data.password)
     if not user:
@@ -35,16 +53,19 @@ def login(
         entity_id=str(user.id),
         ip_address=get_client_ip(request),
     )
-    return service.create_user_token(user)
+    token = service.create_user_token(user)
+    _set_refresh_cookie(response, service.create_refresh_token_for_user(user))
+    return token
 
 
 @router.post("/login/json", response_model=LoginResponse, summary="JSON payload login")
 def login_json(
     body: LoginRequest,
     request: Request,
-    db: Session = Depends(get_db)
+    response: Response,
+    db: Session = Depends(get_db),
 ):
-    """Direct JSON body login for Single Page Applications (Next.js / React)."""
+    """Direct JSON body login for Single Page Applications with HttpOnly refresh cookie."""
     service = AuthService(db)
     user = service.authenticate_user(body.email, body.password)
     if not user:
@@ -62,6 +83,7 @@ def login_json(
         ip_address=get_client_ip(request),
     )
     token = service.create_user_token(user)
+    _set_refresh_cookie(response, service.create_refresh_token_for_user(user))
     user_summary = service.get_user_summary(user)
     return LoginResponse(token=token, user=user_summary)
 
@@ -69,7 +91,7 @@ def login_json(
 @router.get("/me", response_model=UserSummary, summary="Get current logged in user details")
 def read_current_user(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     service = AuthService(db)
     return service.get_user_summary(current_user)
@@ -77,24 +99,41 @@ def read_current_user(
 
 @router.post("/refresh", response_model=Token, summary="Refresh access token")
 def refresh_token(
-    body: RefreshTokenRequest,
-    db: Session = Depends(get_db)
+    request: Request,
+    response: Response,
+    body: Optional[RefreshTokenRequest] = Body(default=None),
+    db: Session = Depends(get_db),
 ):
+    """Issues a fresh access token from JSON payload or HttpOnly refresh cookie (FR-01.2)."""
+    candidate_token = (
+        body.token
+        if (body is not None and body.token)
+        else request.cookies.get(REFRESH_COOKIE_NAME)
+    )
+    if not candidate_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing refresh token",
+        )
     service = AuthService(db)
-    new_token = service.refresh_token(body.token)
+    new_token = service.refresh_token(candidate_token)
     if not new_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token for refresh",
         )
+    refreshed_user = service.user_repo.get(new_token.user_id)
+    if refreshed_user:
+        _set_refresh_cookie(response, service.create_refresh_token_for_user(refreshed_user))
     return new_token
 
 
 @router.post("/logout", summary="Logout current session")
 def logout(
     request: Request,
+    response: Response,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     AuditService.log_action(
         db,
@@ -104,4 +143,5 @@ def logout(
         entity_id=str(current_user.id),
         ip_address=get_client_ip(request),
     )
+    response.delete_cookie(key=REFRESH_COOKIE_NAME, path="/")
     return {"message": "Successfully logged out"}

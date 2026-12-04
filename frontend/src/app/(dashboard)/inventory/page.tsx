@@ -49,8 +49,12 @@ export default function InventoryOverviewPage() {
         setFacilities(facs);
         setMedicines(meds);
         setInventory(inv);
-        if (facs.length > 0 && txFacilityId === 1) setTxFacilityId(facs[0].id);
-        if (meds.length > 0 && txMedicineId === 1) setTxMedicineId(meds[0].id);
+        if (facs.length > 0) {
+          setTxFacilityId((prev) => (prev === 1 ? facs[0].id : prev));
+        }
+        if (meds.length > 0) {
+          setTxMedicineId((prev) => (prev === 1 ? meds[0].id : prev));
+        }
       } catch (err) {
         console.error('Failed to load inventory data:', err);
       } finally {
