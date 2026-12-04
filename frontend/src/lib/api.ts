@@ -954,6 +954,8 @@ export const stockoutApi = {
         risk_level: item.risk_level || 'Medium',
         risk_horizon_days: item.risk_horizon_days ?? 30,
         confidence_score: item.confidence_score ?? 0.95,
+        data_insufficient: Boolean(item.data_insufficient),
+        data_warning: item.data_warning ?? undefined,
         feature_attributions: (item.attributions || item.feature_attributions || []).map((a: any) => ({
           feature: a.factor || a.feature || 'Risk Driver',
           impact: typeof a.contribution === 'number' ? a.contribution : 0.25,
@@ -1232,10 +1234,20 @@ export const redistributionApi = {
     }));
   },
 
-  async approve(id: number, rationale?: string): Promise<RedistributionProposal> {
+  async approve(
+    id: number,
+    rationale?: string,
+    approvedQuantity?: number
+  ): Promise<RedistributionProposal> {
+    const payload: Record<string, unknown> = {
+      rationale: rationale || 'Clinically approved for transfer',
+    };
+    if (typeof approvedQuantity === 'number' && approvedQuantity > 0) {
+      payload.approved_quantity = approvedQuantity;
+    }
     return await apiRequest<RedistributionProposal>(`/redistribution/recommendations/${id}/approve`, {
       method: 'PATCH',
-      body: JSON.stringify({ rationale: rationale || 'Clinically approved for transfer' }),
+      body: JSON.stringify(payload),
     });
   },
 

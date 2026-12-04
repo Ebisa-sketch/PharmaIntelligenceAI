@@ -231,9 +231,11 @@ export interface StockoutRiskItem {
   days_of_stock_remaining: number;
   lead_time_days: number;
   stockout_probability: number;
-  risk_level: 'Critical' | 'High' | 'Medium' | 'Low';
+  risk_level: 'Critical' | 'High' | 'Medium' | 'Low' | 'Data Insufficient';
   risk_horizon_days: number;
   confidence_score: number;
+  data_insufficient?: boolean;
+  data_warning?: string;
   feature_attributions: {
     feature: string;
     impact: number;

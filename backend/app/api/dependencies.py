@@ -1,5 +1,5 @@
 from typing import Callable, List, Optional, Union
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
 from sqlalchemy.orm import Session
@@ -98,6 +98,18 @@ CROSS_FACILITY_ROLES = {
     "data_analyst",
     "auditor",
 }
+
+
+def get_client_ip(request: Optional[Request]) -> Optional[str]:
+    """Extracts the client IP address from X-Forwarded-For or socket peer info (FR-12.2)."""
+    if request is None:
+        return None
+    forwarded = request.headers.get("x-forwarded-for") if request.headers else None
+    if forwarded:
+        first_ip = forwarded.split(",")[0].strip()
+        if first_ip:
+            return first_ip
+    return request.client.host if request.client else None
 
 
 def has_cross_facility_access(current_user: User) -> bool:

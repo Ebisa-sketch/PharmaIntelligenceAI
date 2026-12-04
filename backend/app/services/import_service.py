@@ -28,6 +28,56 @@ class ImportService:
         hasher.update(file_bytes)
         return hasher.hexdigest()
 
+    def _check_duplicate_import(
+        self, facility_id: int, file_hash: str, filename: str, user_id: int
+    ) -> Optional[Dict[str, Any]]:
+        """Prevents duplicate batch/transaction ingestion for identical file checksums (FR-03.5)."""
+        existing = (
+            self.db.query(DataImport)
+            .filter(
+                DataImport.facility_id == facility_id,
+                DataImport.file_hash_sha256 == file_hash,
+                DataImport.status.in_(["COMPLETED", "PARTIAL_SUCCESS"]),
+            )
+            .order_by(DataImport.id.desc())
+            .first()
+        )
+        if not existing:
+            return None
+
+        self.db.add(
+            AuditLog(
+                user_id=user_id,
+                action="IDEMPOTENT_IMPORT_SKIPPED",
+                entity_type="data_imports",
+                entity_id=str(existing.id),
+                details=json.dumps(
+                    {
+                        "filename": filename,
+                        "matched_import_id": existing.id,
+                        "file_hash_sha256": file_hash,
+                    }
+                ),
+            )
+        )
+        self.db.commit()
+        return {
+            "import_id": existing.id,
+            "filename": filename,
+            "file_hash_sha256": file_hash,
+            "total_rows": existing.total_rows,
+            "valid_rows": 0,
+            "rejected_rows": 0,
+            "dq_score": existing.dq_score,
+            "status": "DUPLICATE_SKIPPED",
+            "idempotent_replay": True,
+            "issues_count": 0,
+            "message": (
+                f"Identical file checksum already ingested in import #{existing.id} "
+                f"('{existing.filename}'); duplicate records prevented."
+            ),
+        }
+
     def parse_file_to_records(
         self, file_bytes: bytes, filename: str
     ) -> Tuple[List[Dict[str, Any]], List[str]]:
@@ -145,6 +195,10 @@ class ImportService:
             raise DataQualityValidationError(f"Target facility ID {facility_id} does not exist.")
 
         file_hash = self.compute_sha256(file_bytes)
+        duplicate_result = self._check_duplicate_import(facility_id, file_hash, filename, user_id)
+        if duplicate_result is not None:
+            return duplicate_result
+
         records, headers = self.parse_file_to_records(file_bytes, filename)
         total_rows = len(records)
 
@@ -394,6 +448,10 @@ class ImportService:
             raise DataQualityValidationError(f"Target facility ID {facility_id} does not exist.")
 
         file_hash = self.compute_sha256(file_bytes)
+        duplicate_result = self._check_duplicate_import(facility_id, file_hash, filename, user_id)
+        if duplicate_result is not None:
+            return duplicate_result
+
         records, headers = self.parse_file_to_records(file_bytes, filename)
         total_rows = len(records)
 

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
@@ -6,7 +6,7 @@ from app.database.session import get_db
 from app.services.auth_service import AuthService
 from app.services.audit_service import AuditService
 from app.schemas.auth import Token, LoginRequest, LoginResponse, RefreshTokenRequest, UserSummary
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_client_ip, get_current_user
 from app.models.user import User
 
 router = APIRouter()
@@ -14,6 +14,7 @@ router = APIRouter()
 
 @router.post("/login", response_model=Token, summary="OAuth2 standard login")
 def login(
+    request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db)
 ):
@@ -26,13 +27,21 @@ def login(
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    AuditService.log_action(db, "USER_LOGIN", "User", user_id=user.id, entity_id=str(user.id))
+    AuditService.log_action(
+        db,
+        "USER_LOGIN",
+        "User",
+        user_id=user.id,
+        entity_id=str(user.id),
+        ip_address=get_client_ip(request),
+    )
     return service.create_user_token(user)
 
 
 @router.post("/login/json", response_model=LoginResponse, summary="JSON payload login")
 def login_json(
     body: LoginRequest,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """Direct JSON body login for Single Page Applications (Next.js / React)."""
@@ -44,7 +53,14 @@ def login_json(
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    AuditService.log_action(db, "USER_LOGIN_JSON", "User", user_id=user.id, entity_id=str(user.id))
+    AuditService.log_action(
+        db,
+        "USER_LOGIN_JSON",
+        "User",
+        user_id=user.id,
+        entity_id=str(user.id),
+        ip_address=get_client_ip(request),
+    )
     token = service.create_user_token(user)
     user_summary = service.get_user_summary(user)
     return LoginResponse(token=token, user=user_summary)
@@ -76,8 +92,16 @@ def refresh_token(
 
 @router.post("/logout", summary="Logout current session")
 def logout(
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    AuditService.log_action(db, "USER_LOGOUT", "User", user_id=current_user.id, entity_id=str(current_user.id))
+    AuditService.log_action(
+        db,
+        "USER_LOGOUT",
+        "User",
+        user_id=current_user.id,
+        entity_id=str(current_user.id),
+        ip_address=get_client_ip(request),
+    )
     return {"message": "Successfully logged out"}

@@ -265,9 +265,14 @@ class RedistributionService:
         )
 
     def approve_recommendation(
-        self, recommendation_id: int, user_id: int, rationale: Optional[str] = None
+        self,
+        recommendation_id: int,
+        user_id: int,
+        rationale: Optional[str] = None,
+        approved_quantity: Optional[float] = None,
+        ip_address: Optional[str] = None,
     ) -> RedistributionResponse:
-        """Approves a lateral transfer proposal, reserving stock at the donor facility."""
+        """Approves a lateral transfer proposal (optionally adjusting quantity), reserving stock at the donor."""
         rec = self.repo.get_recommendation(recommendation_id)
         if not rec:
             raise EntityNotFoundException(f"Recommendation #{recommendation_id} not found.")
@@ -275,14 +280,35 @@ class RedistributionService:
         if rec.status != "Pending":
             raise UnauthorizedActionException(f"Cannot approve recommendation with status '{rec.status}'.")
 
+        original_qty = rec.quantity_recommended
+        final_qty = float(approved_quantity) if approved_quantity is not None else original_qty
+        if final_qty <= 0:
+            raise UnauthorizedActionException("Approved transfer quantity must be greater than zero.")
+
         # Reserve stock on donor inventory
         donor_inv = self.db.query(Inventory).filter(
             Inventory.facility_id == rec.source_facility_id,
             Inventory.medicine_id == rec.medicine_id,
         ).first()
 
+        if donor_inv and approved_quantity is not None and final_qty > donor_inv.usable_stock:
+            raise UnauthorizedActionException(
+                f"Approved quantity ({final_qty:.1f}) exceeds donor usable stock ({donor_inv.usable_stock:.1f})."
+            )
+
+        if approved_quantity is not None and abs(final_qty - original_qty) > 1e-6:
+            if original_qty > 0:
+                scale = final_qty / original_qty
+                if rec.estimated_transfer_cost_etb is not None:
+                    rec.estimated_transfer_cost_etb = round(rec.estimated_transfer_cost_etb * scale, 2)
+                if rec.prevented_wastage_cost_etb is not None:
+                    rec.prevented_wastage_cost_etb = round(rec.prevented_wastage_cost_etb * scale, 2)
+            rec.quantity_recommended = final_qty
+            qty_note = f"Quantity adjusted from {original_qty:.1f} to {final_qty:.1f} units."
+            rationale = f"{rationale} ({qty_note})" if rationale else qty_note
+
         if donor_inv:
-            donor_inv.reserved_stock += rec.quantity_recommended
+            donor_inv.reserved_stock += final_qty
             donor_inv.usable_stock = max(0.0, donor_inv.current_stock - donor_inv.reserved_stock)
 
         updated = self.repo.update_recommendation_status(
@@ -298,7 +324,16 @@ class RedistributionService:
             action="APPROVE_REDISTRIBUTION",
             entity_type="redistribution_recommendations",
             entity_id=str(recommendation_id),
-            details=f"Approved transfer of {rec.quantity_recommended} units from Facility #{rec.source_facility_id} to #{rec.target_facility_id}.",
+            ip_address=ip_address,
+            details=json.dumps(
+                {
+                    "original_quantity": original_qty,
+                    "approved_quantity": final_qty,
+                    "source_facility_id": rec.source_facility_id,
+                    "target_facility_id": rec.target_facility_id,
+                    "rationale": rationale or "Approved for execution.",
+                }
+            ),
         )
         self.db.add(audit)
         self.db.commit()
@@ -306,7 +341,11 @@ class RedistributionService:
         return self.get_recommendation_detail(updated.id)
 
     def reject_recommendation(
-        self, recommendation_id: int, user_id: int, reason: str
+        self,
+        recommendation_id: int,
+        user_id: int,
+        reason: str,
+        ip_address: Optional[str] = None,
     ) -> RedistributionResponse:
         """Rejects a recommendation with mandatory clinical justification."""
         rec = self.repo.get_recommendation(recommendation_id)
@@ -338,6 +377,7 @@ class RedistributionService:
             action="REJECT_REDISTRIBUTION",
             entity_type="redistribution_recommendations",
             entity_id=str(recommendation_id),
+            ip_address=ip_address,
             details=f"Rejected transfer #{recommendation_id}: {reason}",
         )
         self.db.add(audit)
@@ -346,7 +386,7 @@ class RedistributionService:
         return self.get_recommendation_detail(updated.id)
 
     def execute_transfer(
-        self, recommendation_id: int, user_id: int
+        self, recommendation_id: int, user_id: int, ip_address: Optional[str] = None
     ) -> RedistributionResponse:
         """
         Executes physical inventory movement:
@@ -422,6 +462,16 @@ class RedistributionService:
         self.db.add_all([tx_out, tx_in])
 
         rec.status = "Completed"
+        self.db.add(
+            AuditLog(
+                user_id=user_id,
+                action="EXECUTE_REDISTRIBUTION",
+                entity_type="redistribution_recommendations",
+                entity_id=str(recommendation_id),
+                ip_address=ip_address,
+                details=f"Executed transfer #{recommendation_id} ({qty} units).",
+            )
+        )
         self.db.commit()
         return self.get_recommendation_detail(rec.id)
 

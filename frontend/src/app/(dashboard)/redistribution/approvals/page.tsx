@@ -26,6 +26,8 @@ export default function RedistributionApprovalsPage() {
   const [selectedProposal, setSelectedProposal] = useState<RedistributionProposal | null>(null);
   const [consignmentProposal, setConsignmentProposal] = useState<RedistributionProposal | null>(null);
   const [rationale, setRationale] = useState('');
+  const [approvedQuantity, setApprovedQuantity] = useState<string>('');
+  const [actionError, setActionError] = useState<string | null>(null);
   const [actionType, setActionType] = useState<'approve' | 'reject' | null>(null);
 
   useEffect(() => {
@@ -46,24 +48,37 @@ export default function RedistributionApprovalsPage() {
 
   const handleAction = async () => {
     if (!selectedProposal || !actionType) return;
+    setActionError(null);
+    const parsedQty =
+      actionType === 'approve' && approvedQuantity.trim() !== ''
+        ? Number(approvedQuantity)
+        : undefined;
+    if (actionType === 'approve' && parsedQty !== undefined && (!Number.isFinite(parsedQty) || parsedQty <= 0)) {
+      setActionError('Approved transfer quantity must be a positive number.');
+      return;
+    }
+
     try {
       if (actionType === 'approve') {
-        await redistributionApi.approve(selectedProposal.id, rationale);
-        setProposals(prev => prev.map(p => p.id === selectedProposal.id ? { ...p, status: 'Approved' } : p));
+        await redistributionApi.approve(selectedProposal.id, rationale, parsedQty);
+        const updatedQty = parsedQty ?? selectedProposal.recommended_quantity;
+        setProposals((prev) =>
+          prev.map((p) =>
+            p.id === selectedProposal.id
+              ? { ...p, status: 'Approved', recommended_quantity: updatedQty }
+              : p
+          )
+        );
       } else {
         await redistributionApi.reject(selectedProposal.id, rationale || 'Rejected by clinical supervisor');
         setProposals(prev => prev.map(p => p.id === selectedProposal.id ? { ...p, status: 'Rejected' } : p));
       }
-    } catch {
-      // Optimistic update
-      setProposals(prev => prev.map(p => p.id === selectedProposal.id ? { 
-        ...p, 
-        status: actionType === 'approve' ? 'Approved' : 'Rejected' 
-      } : p));
-    } finally {
       setSelectedProposal(null);
       setActionType(null);
       setRationale('');
+      setApprovedQuantity('');
+    } catch (err: any) {
+      setActionError(err?.message || 'Unable to process transfer decision.');
     }
   };
 
@@ -178,13 +193,22 @@ export default function RedistributionApprovalsPage() {
                   </div>
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => { setSelectedProposal(proposal); setActionType('reject'); }}
+                      onClick={() => {
+                        setSelectedProposal(proposal);
+                        setActionType('reject');
+                        setActionError(null);
+                      }}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-medium transition"
                     >
                       <XCircle className="w-3.5 h-3.5" /> Reject
                     </button>
                     <button
-                      onClick={() => { setSelectedProposal(proposal); setActionType('approve'); }}
+                      onClick={() => {
+                        setSelectedProposal(proposal);
+                        setActionType('approve');
+                        setApprovedQuantity(String(proposal.recommended_quantity ?? 0));
+                        setActionError(null);
+                      }}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shadow-xs transition"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" /> Approve Transfer
@@ -278,9 +302,34 @@ export default function RedistributionApprovalsPage() {
             
             <p className="text-xs text-slate-600">
               {actionType === 'approve'
-                ? `You are signing off on the lateral transfer of ${(selectedProposal.recommended_quantity ?? 0).toLocaleString()} units of ${selectedProposal.medicine_name} from ${selectedProposal.source_facility_name} to ${selectedProposal.target_facility_name}.`
+                ? `You are signing off on the lateral transfer of ${selectedProposal.medicine_name} from ${selectedProposal.source_facility_name} to ${selectedProposal.target_facility_name}.`
                 : `Specify the clinical or operational reason for declining Proposal #${selectedProposal.id}.`}
             </p>
+
+            {actionType === 'approve' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Approved Transfer Quantity (Units)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  step="any"
+                  value={approvedQuantity}
+                  onChange={(e) => setApprovedQuantity(e.target.value)}
+                  className="w-full text-xs border border-slate-300 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800 font-mono"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  MILP recommended {(selectedProposal.recommended_quantity ?? 0).toLocaleString()} units; adjust if clinical stock check requires a partial transfer.
+                </p>
+              </div>
+            )}
+
+            {actionError && (
+              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                {actionError}
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">

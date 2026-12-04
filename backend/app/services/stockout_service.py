@@ -41,9 +41,24 @@ class StockoutService:
             if not medicine:
                 continue
 
-            daily_consumption = (inv.average_monthly_consumption / 30.0) if inv.average_monthly_consumption > 0 else 2.0
+            missing_consumption = inv.average_monthly_consumption is None or inv.average_monthly_consumption <= 0
+            missing_lead_time = medicine.lead_time_days is None or medicine.lead_time_days <= 0
+            data_insufficient = missing_consumption or missing_lead_time
+            data_warning: Optional[str] = None
+            if data_insufficient:
+                missing_parts = []
+                if missing_consumption:
+                    missing_parts.append("monthly consumption velocity")
+                if missing_lead_time:
+                    missing_parts.append("supplier lead-time")
+                data_warning = (
+                    f"Data Insufficient: missing {' and '.join(missing_parts)}; "
+                    "risk estimate is advisory only."
+                )
+
+            daily_consumption = (inv.average_monthly_consumption / 30.0) if not missing_consumption else 2.0
             usable_stock = max(0.0, inv.usable_stock)
-            lead_time = float(medicine.lead_time_days)
+            lead_time = float(medicine.lead_time_days) if not missing_lead_time else 25.0
             safety_stock = float(medicine.minimum_stock_level)
 
             # Predict risk using ML classifier
@@ -56,6 +71,12 @@ class StockoutService:
                 daily_consumption=daily_consumption,
                 lead_time_days=lead_time,
                 safety_stock=safety_stock,
+            )
+
+            resolved_risk_level = (
+                "Data Insufficient"
+                if (data_insufficient and usable_stock > 0)
+                else risk_data["risk_level"]
             )
 
             # Explainability
@@ -76,12 +97,18 @@ class StockoutService:
                 projected_daily_consumption=risk_data["projected_daily_consumption"],
                 days_until_stockout=risk_data["days_until_stockout"],
                 stockout_risk_score=risk_data["stockout_risk_score"],
-                risk_level=risk_data["risk_level"],
+                risk_level=resolved_risk_level,
                 estimated_stockout_date=risk_data["estimated_stockout_date"],
                 key_drivers=risk_data["key_drivers"],
-                recommended_action=risk_data["recommended_action"],
+                recommended_action=(
+                    f"{data_warning} Verify facility dispensing logs."
+                    if data_warning
+                    else risk_data["recommended_action"]
+                ),
                 explanation=xai["plain_language_summary"],
                 attributions=xai["attributions"],
+                data_insufficient=data_insufficient,
+                data_warning=data_warning,
             )
             results.append(response_item)
 
@@ -91,7 +118,7 @@ class StockoutService:
                     medicine_id=medicine.id,
                     risk_type="Stockout",
                     risk_score=risk_data["stockout_risk_score"],
-                    risk_level=risk_data["risk_level"],
+                    risk_level=resolved_risk_level,
                     estimated_stockout_date=risk_data["estimated_stockout_date"],
                     explanation=json.dumps({
                         "summary": xai["plain_language_summary"],

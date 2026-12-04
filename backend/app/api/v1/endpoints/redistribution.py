@@ -1,5 +1,5 @@
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.database.session import get_db
@@ -12,7 +12,7 @@ from app.schemas.recommendation import (
     SimulationScenarioRequest,
     SimulationScenarioResponse,
 )
-from app.api.dependencies import get_current_user, require_roles
+from app.api.dependencies import get_client_ip, get_current_user, require_roles
 from app.models.user import User
 
 router = APIRouter()
@@ -70,17 +70,21 @@ def get_recommendation_detail(
 @router.patch("/recommendations/{recommendation_id}/approve", response_model=RedistributionDetailResponse, summary="Approve transfer proposal")
 def approve_recommendation(
     recommendation_id: int,
+    request: Request,
     update_in: Optional[RedistributionStatusUpdate] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacy_manager"])),
 ):
-    """Approves a lateral transfer proposal, reserving stock at the donor facility."""
+    """Approves a lateral transfer proposal (with optional quantity adjustment), reserving stock at donor."""
     service = RedistributionService(db)
     rationale = update_in.rationale if update_in else None
+    approved_qty = update_in.approved_quantity if update_in else None
     return service.approve_recommendation(
         recommendation_id=recommendation_id,
         user_id=current_user.id,
         rationale=rationale,
+        approved_quantity=approved_qty,
+        ip_address=get_client_ip(request),
     )
 
 
@@ -88,6 +92,7 @@ def approve_recommendation(
 def reject_recommendation(
     recommendation_id: int,
     update_in: RedistributionStatusUpdate,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacy_manager"])),
 ):
@@ -98,12 +103,14 @@ def reject_recommendation(
         recommendation_id=recommendation_id,
         user_id=current_user.id,
         reason=reason,
+        ip_address=get_client_ip(request),
     )
 
 
 @router.post("/recommendations/{recommendation_id}/execute", response_model=RedistributionDetailResponse, summary="Execute physical inventory transfer")
 def execute_transfer(
     recommendation_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacy_manager"])),
 ):
@@ -112,6 +119,7 @@ def execute_transfer(
     return service.execute_transfer(
         recommendation_id=recommendation_id,
         user_id=current_user.id,
+        ip_address=get_client_ip(request),
     )
 
 

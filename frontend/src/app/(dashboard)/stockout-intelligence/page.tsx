@@ -70,6 +70,8 @@ export default function StockoutIntelligencePage() {
         return <Badge variant="warning">High Risk</Badge>;
       case 'Medium':
         return <Badge variant="info">Medium Risk</Badge>;
+      case 'Data Insufficient':
+        return <Badge variant="warning">Data Insufficient</Badge>;
       default:
         return <Badge variant="success">Low Risk</Badge>;
     }
@@ -135,6 +137,7 @@ export default function StockoutIntelligencePage() {
             <option value="High">High Only</option>
             <option value="Medium">Medium Only</option>
             <option value="Low">Low Only</option>
+            <option value="Data Insufficient">Data Insufficient</option>
           </select>
         </div>
       </div>
@@ -202,6 +205,11 @@ export default function StockoutIntelligencePage() {
                     <div className="text-[10px] text-slate-400 font-mono mt-0.5">
                       {item.medicine_code} &bull; {item.vital_classification}
                     </div>
+                    {item.data_insufficient && (
+                      <div className="text-[10px] text-amber-700 font-medium mt-0.5">
+                        {item.data_warning || 'Missing demand or lead-time history'}
+                      </div>
+                    )}
                   </td>
                   <td className="px-6 py-3.5 font-bold text-slate-900">
                     {(item.current_stock ?? 0).toLocaleString()} units

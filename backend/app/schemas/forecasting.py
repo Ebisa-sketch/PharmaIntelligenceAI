@@ -49,12 +49,14 @@ class StockoutRiskResponse(BaseModel):
     projected_daily_consumption: float
     days_until_stockout: float
     stockout_risk_score: float  # 0.0 - 1.0 probability
-    risk_level: str  # Critical, High, Medium, Low
+    risk_level: str  # Critical, High, Medium, Low, Data Insufficient
     estimated_stockout_date: Optional[date] = None
     key_drivers: List[str] = []
     recommended_action: str
     explanation: Optional[str] = None
     attributions: Optional[List[Dict[str, Any]]] = None
+    data_insufficient: bool = False
+    data_warning: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 

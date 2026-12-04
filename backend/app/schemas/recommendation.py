@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class RedistributionRequest(BaseModel):
@@ -14,8 +14,13 @@ class RedistributionRequest(BaseModel):
 
 
 class RedistributionStatusUpdate(BaseModel):
-    status: str  # Approved, Rejected, In_Transit, Completed
+    status: Optional[str] = None  # Approved, Rejected, In_Transit, Completed
     rationale: Optional[str] = None
+    approved_quantity: Optional[float] = Field(
+        None,
+        gt=0,
+        description="Optional pharmacist-adjusted transfer quantity approved during review (FR-09.4).",
+    )
 
 
 class RedistributionOptimizationRun(BaseModel):
