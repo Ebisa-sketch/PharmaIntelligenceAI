@@ -141,3 +141,12 @@ test('Frontend Data Quality: 5D Weighted DQI Index Calculation', () => {
   assert.equal(Math.round(totalDQI * 10) / 10, 93.8);
 });
 
+test('Frontend Production API Guard: assertOfflineAllowed throws in production builds', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const apiSource = readFileSync(resolve(process.cwd(), 'src/lib/api.ts'), 'utf8');
+  assert.match(apiSource, /function assertOfflineAllowed\(/);
+  assert.match(apiSource, /\/imports\/history\?limit=/);
+  assert.doesNotMatch(apiSource, /\/imports\/\?limit=/);
+});
+

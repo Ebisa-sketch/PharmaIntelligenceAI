@@ -109,7 +109,7 @@ def update_user(
     ) or user_in.is_active is False
     updated = repo.update(db_user, user_in)
     if user_in.password or role_or_status_changed:
-        revoke_user_sessions(updated.id)
+        revoke_user_sessions(updated.id, db=db)
     AuditService.log_action(
         db,
         action="UPDATE_USER",
@@ -141,7 +141,7 @@ def delete_user(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     db_user.is_active = False
     db.commit()
-    revoke_user_sessions(db_user.id)
+    revoke_user_sessions(db_user.id, db=db)
     AuditService.log_action(
         db,
         action="DEACTIVATE_USER",

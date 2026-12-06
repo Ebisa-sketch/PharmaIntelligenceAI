@@ -19,6 +19,7 @@ elif db_url.startswith("postgres://"):
     db_url = db_url.replace("postgres://", "postgresql+psycopg2://", 1)
 elif db_url.startswith("sqlite"):
     connect_args["check_same_thread"] = False
+    connect_args["timeout"] = 30.0
     # Ensure relative SQLite path resolves consistently regardless of current working directory
     if db_url.startswith("sqlite:///") and not db_url.startswith("sqlite:////") and ":memory:" not in db_url:
         rel_path = db_url.replace("sqlite:///", "")

@@ -7,6 +7,7 @@ from app.core.config import settings
 from app.database.session import get_db
 from app.services.auth_service import AuthService
 from app.services.audit_service import AuditService
+from app.services.email_service import EmailService
 from app.schemas.auth import (
     Token,
     LoginRequest,
@@ -21,6 +22,7 @@ from app.core.security import (
     create_password_reset_token,
     decode_jwt_token,
     get_password_hash,
+    is_token_revoked,
     is_user_session_invalidated,
     revoke_token,
     revoke_user_sessions,
@@ -165,7 +167,7 @@ def refresh_token(
             detail="Invalid or expired token for refresh",
         )
     # Single-use refresh rotation: revoke the consumed refresh JTI immediately
-    revoke_token(candidate_token)
+    revoke_token(candidate_token, db=db)
     refreshed_user = service.user_repo.get(new_token.user_id)
     if refreshed_user:
         _set_refresh_cookie(response, service.create_refresh_token_for_user(refreshed_user))
@@ -180,8 +182,8 @@ def logout(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    revoke_token(token)
-    revoke_token(request.cookies.get(REFRESH_COOKIE_NAME))
+    revoke_token(token, db=db)
+    revoke_token(request.cookies.get(REFRESH_COOKIE_NAME), db=db)
     AuditService.log_action(
         db,
         "USER_LOGOUT",
@@ -200,7 +202,7 @@ def forgot_password(
     request: Request,
     db: Session = Depends(get_db),
 ):
-    """Records password recovery request cleanly without leaking account existence."""
+    """Records and dispatches password recovery instructions without leaking account existence."""
     rate_key = f"reset:{get_client_ip(request) or 'local'}"
     _enforce_rate_limit(rate_key)
     auth_rate_limiter.record_failure(rate_key)
@@ -208,7 +210,12 @@ def forgot_password(
     service = AuthService(db)
     user = service.user_repo.get_by_email(normalized_email)
     if user and user.is_active:
-        _ = create_password_reset_token(user.email)
+        reset_token = create_password_reset_token(user.email)
+        dispatched = EmailService.send_password_reset_email(
+            recipient_email=user.email,
+            full_name=user.full_name,
+            reset_token=reset_token,
+        )
         AuditService.log_action(
             db,
             "PASSWORD_RESET_REQUESTED",
@@ -216,7 +223,10 @@ def forgot_password(
             user_id=user.id,
             entity_id=str(user.id),
             ip_address=get_client_ip(request),
-            details={"email": user.email},
+            details={
+                "email": user.email,
+                "delivery": "smtp" if dispatched else "deferred_no_smtp",
+            },
         )
     return {
         "status": "accepted",
@@ -245,7 +255,11 @@ def reset_password(
     except Exception:
         reset_payload = None
     email = verify_password_reset_token(body.token)
-    if not email or not reset_payload:
+    if (
+        not email
+        or not reset_payload
+        or is_token_revoked(reset_payload.get("jti"), db=db)
+    ):
         auth_rate_limiter.record_failure(rate_key)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -253,15 +267,15 @@ def reset_password(
         )
     service = AuthService(db)
     user = service.user_repo.get_by_email(email)
-    if not user or not user.is_active or is_user_session_invalidated(user.id, reset_payload.get("iat")):
+    if not user or not user.is_active or is_user_session_invalidated(user.id, reset_payload.get("iat"), db=db):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or inactive account for password reset",
         )
     user.hashed_password = get_password_hash(body.new_password)
     db.commit()
-    revoke_token(body.token)
-    revoke_user_sessions(user.id)
+    revoke_token(body.token, db=db)
+    revoke_user_sessions(user.id, db=db)
     response.delete_cookie(key=REFRESH_COOKIE_NAME, path="/")
     auth_rate_limiter.reset(rate_key)
     AuditService.log_action(

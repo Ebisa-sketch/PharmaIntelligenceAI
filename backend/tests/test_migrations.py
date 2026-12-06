@@ -22,14 +22,22 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path, monkeypatch):
     assert "users" in tables_after_up
     assert "system_configurations" in tables_after_up
     assert "model_experiments" in tables_after_up
+    assert "revoked_tokens" in tables_after_up
+    assert "user_session_revocations" in tables_after_up
+    assert "notification_reads" in tables_after_up
 
     command.downgrade(alembic_cfg, "0001_initial_schema")
     tables_after_down = set(inspect(engine).get_table_names())
     assert "system_configurations" not in tables_after_down
     assert "model_experiments" not in tables_after_down
+    assert "revoked_tokens" not in tables_after_down
+    assert "notification_reads" not in tables_after_down
 
     command.upgrade(alembic_cfg, "head")
     tables_final = set(inspect(engine).get_table_names())
     assert "system_configurations" in tables_final
     assert "model_experiments" in tables_final
+    assert "revoked_tokens" in tables_final
+    assert "user_session_revocations" in tables_final
+    assert "notification_reads" in tables_final
     engine.dispose()

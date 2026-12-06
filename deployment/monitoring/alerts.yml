@@ -1,0 +1,29 @@
+groups:
+  - name: pharmaintelligence_production_alerts
+    rules:
+      - alert: BackendDatabaseDown
+        expr: pharmaintelligence_db_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PharmaIntelligence database connectivity lost"
+          description: "Backend /metrics reports pharmaintelligence_db_up == 0 for over 1 minute."
+
+      - alert: BackendHigh5xxErrorRate
+        expr: rate(pharmaintelligence_http_requests_5xx_total[5m]) > 0.05
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Elevated HTTP 5xx error rate on PharmaIntelligence backend"
+          description: "5xx rate exceeded 0.05 req/sec over the last 5 minutes."
+
+      - alert: CriticalFacilityStockoutSpike
+        expr: pharmaintelligence_stockout_items > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Multiple facility medicines in Stockout state"
+          description: "More than 10 inventory items across active facilities are currently at zero usable stock."

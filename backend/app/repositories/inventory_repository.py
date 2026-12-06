@@ -35,7 +35,9 @@ class InventoryRepository:
         stmt = stmt.offset(skip).limit(limit)
         return list(self.db.scalars(stmt).all())
 
-    def create(self, facility_id: int, medicine_id: int, current_stock: float = 0.0) -> Inventory:
+    def create(
+        self, facility_id: int, medicine_id: int, current_stock: float = 0.0, commit: bool = True
+    ) -> Inventory:
         inventory = Inventory(
             facility_id=facility_id,
             medicine_id=medicine_id,
@@ -43,18 +45,26 @@ class InventoryRepository:
             usable_stock=current_stock,
         )
         self.db.add(inventory)
-        self.db.commit()
-        self.db.refresh(inventory)
+        if commit:
+            self.db.commit()
+            self.db.refresh(inventory)
+        else:
+            self.db.flush()
         return inventory
 
-    def update(self, db_inventory: Inventory, update_data: dict) -> Inventory:
+    def update(self, db_inventory: Inventory, update_data: dict, commit: bool = True) -> Inventory:
         for field, value in update_data.items():
             setattr(db_inventory, field, value)
-        self.db.commit()
-        self.db.refresh(db_inventory)
+        if commit:
+            self.db.commit()
+            self.db.refresh(db_inventory)
+        else:
+            self.db.flush()
         return db_inventory
 
-    def create_transaction(self, tx_in: TransactionCreate, created_by: Optional[int] = None) -> InventoryTransaction:
+    def create_transaction(
+        self, tx_in: TransactionCreate, created_by: Optional[int] = None, commit: bool = True
+    ) -> InventoryTransaction:
         db_tx = InventoryTransaction(
             facility_id=tx_in.facility_id,
             medicine_id=tx_in.medicine_id,
@@ -66,8 +76,11 @@ class InventoryRepository:
             created_by=created_by,
         )
         self.db.add(db_tx)
-        self.db.commit()
-        self.db.refresh(db_tx)
+        if commit:
+            self.db.commit()
+            self.db.refresh(db_tx)
+        else:
+            self.db.flush()
         return db_tx
 
     def list_transactions(

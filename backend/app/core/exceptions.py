@@ -33,3 +33,8 @@ class OptimizationInfeasibleException(PharmaIntelligenceException):
 class UnauthorizedActionException(PharmaIntelligenceException):
     """Raised when an operation is prohibited by business or security rules."""
     pass
+
+
+class ConcurrentModificationException(PharmaIntelligenceException):
+    """Raised when a concurrent update or stale state conflicts with an atomic operation."""
+    pass

@@ -57,7 +57,7 @@ class AuthService:
     def refresh_token(self, token_str: str) -> Optional[Token]:
         try:
             payload = decode_jwt_token(token_str, expected_type="refresh")
-            if is_token_revoked(payload.get("jti")):
+            if is_token_revoked(payload.get("jti"), db=self.db):
                 return None
             user_id_str = payload.get("sub")
             if not user_id_str:
@@ -65,7 +65,7 @@ class AuthService:
             user = self.user_repo.get(int(user_id_str))
             if not user or not user.is_active:
                 return None
-            if is_user_session_invalidated(user.id, payload.get("iat")):
+            if is_user_session_invalidated(user.id, payload.get("iat"), db=self.db):
                 return None
             return self.create_user_token(user)
         except (JWTError, ValueError):

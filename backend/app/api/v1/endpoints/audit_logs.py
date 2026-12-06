@@ -24,6 +24,8 @@ def _can_view_all_audit_logs(current_user: User) -> bool:
 def list_audit_logs(
     action: Optional[str] = None,
     entity_type: Optional[str] = None,
+    entity_id: Optional[str] = None,
+    user_id: Optional[int] = None,
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
@@ -32,11 +34,15 @@ def list_audit_logs(
     stmt = select(AuditLog)
     if not _can_view_all_audit_logs(current_user):
         stmt = stmt.where(AuditLog.user_id == current_user.id)
+    elif user_id is not None:
+        stmt = stmt.where(AuditLog.user_id == user_id)
     if action:
         stmt = stmt.where(AuditLog.action == action)
     if entity_type:
         stmt = stmt.where(AuditLog.entity_type == entity_type)
-    stmt = stmt.order_by(AuditLog.timestamp.desc()).offset(skip).limit(limit)
+    if entity_id is not None:
+        stmt = stmt.where(AuditLog.entity_id == str(entity_id))
+    stmt = stmt.order_by(AuditLog.timestamp.desc(), AuditLog.id.desc()).offset(skip).limit(limit)
     logs = db.scalars(stmt).all()
 
     return [
@@ -58,17 +64,23 @@ def list_audit_logs(
 def export_audit_logs_csv(
     action: Optional[str] = None,
     entity_type: Optional[str] = None,
+    entity_id: Optional[str] = None,
+    user_id: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     stmt = select(AuditLog)
     if not _can_view_all_audit_logs(current_user):
         stmt = stmt.where(AuditLog.user_id == current_user.id)
+    elif user_id is not None:
+        stmt = stmt.where(AuditLog.user_id == user_id)
     if action:
         stmt = stmt.where(AuditLog.action == action)
     if entity_type:
         stmt = stmt.where(AuditLog.entity_type == entity_type)
-    stmt = stmt.order_by(AuditLog.timestamp.desc()).limit(1000)
+    if entity_id is not None:
+        stmt = stmt.where(AuditLog.entity_id == str(entity_id))
+    stmt = stmt.order_by(AuditLog.timestamp.desc(), AuditLog.id.desc()).limit(1000)
     logs = db.scalars(stmt).all()
 
     output = io.StringIO()

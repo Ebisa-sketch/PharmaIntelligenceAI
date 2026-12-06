@@ -23,6 +23,12 @@ _LONG_PW_PREFIX = "$pih-sha256$"
 _DUMMY_BCRYPT_HASH = bcrypt.hashpw(b"timing-equalizer-placeholder", bcrypt.gensalt(rounds=4)).decode("utf-8")
 
 
+def _to_epoch(dt: datetime) -> float:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc).timestamp()
+    return dt.timestamp()
+
+
 def _prune_revoked_locked(now: float) -> None:
     expired = [jti for jti, exp_ts in _REVOKED_JTIS.items() if exp_ts <= now]
     for jti in expired:
@@ -55,8 +61,8 @@ def decode_jwt_token(
     return payload
 
 
-def revoke_token(token: Optional[str]) -> None:
-    """Decode JWT (ignoring expiry) and record its JTI as revoked until expiration."""
+def revoke_token(token: Optional[str], db: Optional[Any] = None) -> None:
+    """Decode JWT (ignoring expiry) and record its JTI as revoked in memory and optional DB."""
     if not token:
         return
     try:
@@ -64,37 +70,106 @@ def revoke_token(token: Optional[str]) -> None:
         jti = payload.get("jti")
         if not jti:
             return
+        jti_str = str(jti)
         exp = payload.get("exp")
         exp_ts = float(exp) if exp is not None else time.time() + 86400.0
+        now_ts = time.time()
         with _REVOKED_LOCK:
-            _prune_revoked_locked(time.time())
-            _REVOKED_JTIS[str(jti)] = exp_ts
+            _prune_revoked_locked(now_ts)
+            _REVOKED_JTIS[jti_str] = exp_ts
+        if db is not None:
+            from sqlalchemy import delete, select
+            from app.models.auth_persistence import RevokedToken
+
+            now_dt = datetime.fromtimestamp(now_ts, tz=timezone.utc)
+            exp_dt = datetime.fromtimestamp(exp_ts, tz=timezone.utc)
+            db.execute(delete(RevokedToken).where(RevokedToken.expires_at <= now_dt))
+            existing = db.scalars(select(RevokedToken).where(RevokedToken.jti == jti_str)).first()
+            if not existing:
+                db.add(RevokedToken(jti=jti_str, expires_at=exp_dt, revoked_at=now_dt))
+            db.commit()
     except Exception:
+        if db is not None:
+            try:
+                db.rollback()
+            except Exception:
+                pass
         return
 
 
-def is_token_revoked(jti: Optional[str]) -> bool:
-    """Return True if a token's JTI has been explicitly revoked."""
+def is_token_revoked(jti: Optional[str], db: Optional[Any] = None) -> bool:
+    """Return True if a token's JTI has been explicitly revoked in memory or persisted store."""
     if not jti:
         return False
-    now = time.time()
+    jti_str = str(jti)
+    now_ts = time.time()
     with _REVOKED_LOCK:
-        _prune_revoked_locked(now)
-        return str(jti) in _REVOKED_JTIS
+        _prune_revoked_locked(now_ts)
+        if jti_str in _REVOKED_JTIS:
+            return True
+    if db is not None:
+        try:
+            from sqlalchemy import select
+            from app.models.auth_persistence import RevokedToken
+
+            row = db.scalars(select(RevokedToken).where(RevokedToken.jti == jti_str)).first()
+            if row is not None:
+                exp_ts = _to_epoch(row.expires_at)
+                if exp_ts > now_ts:
+                    with _REVOKED_LOCK:
+                        _REVOKED_JTIS[jti_str] = exp_ts
+                    return True
+        except Exception:
+            return False
+    return False
 
 
-def revoke_user_sessions(user_id: int) -> None:
-    """Invalidate all tokens previously issued for user_id (e.g., on password reset/deactivation)."""
+def revoke_user_sessions(user_id: int, db: Optional[Any] = None) -> None:
+    """Invalidate all tokens previously issued for user_id across memory and optional DB."""
+    now_ts = time.time()
+    uid = int(user_id)
     with _REVOKED_LOCK:
-        _USER_SESSION_CUTOFFS[int(user_id)] = time.time()
+        _USER_SESSION_CUTOFFS[uid] = now_ts
+    if db is not None:
+        try:
+            from app.models.auth_persistence import UserSessionRevocation
+
+            cutoff_dt = datetime.fromtimestamp(now_ts, tz=timezone.utc)
+            row = db.get(UserSessionRevocation, uid)
+            if row is None:
+                db.add(UserSessionRevocation(user_id=uid, revoked_before=cutoff_dt))
+            else:
+                row.revoked_before = cutoff_dt
+            db.commit()
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
 
 
-def is_user_session_invalidated(user_id: int, issued_at: Any) -> bool:
-    """Return True if token was issued at or before the user's last session invalidation cutoff."""
+def is_user_session_invalidated(
+    user_id: int, issued_at: Any, db: Optional[Any] = None
+) -> bool:
+    """Return True if token was issued before the user's last session invalidation cutoff."""
     if issued_at is None:
         return True
+    uid = int(user_id)
     with _REVOKED_LOCK:
-        cutoff = _USER_SESSION_CUTOFFS.get(int(user_id))
+        cutoff = _USER_SESSION_CUTOFFS.get(uid)
+    if db is not None:
+        try:
+            from app.models.auth_persistence import UserSessionRevocation
+
+            row = db.get(UserSessionRevocation, uid)
+            if row is not None:
+                db_cutoff = _to_epoch(row.revoked_before)
+                if cutoff is None or db_cutoff > cutoff:
+                    cutoff = db_cutoff
+                    with _REVOKED_LOCK:
+                        _USER_SESSION_CUTOFFS[uid] = db_cutoff
+        except Exception:
+            pass
     if cutoff is None:
         return False
     return float(issued_at) < cutoff

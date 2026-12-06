@@ -35,6 +35,12 @@ import {
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
 const IS_PRODUCTION = process.env.NEXT_PUBLIC_APP_ENV === 'production';
 
+function assertOfflineAllowed(err: unknown): void {
+  if (IS_PRODUCTION) {
+    throw err instanceof Error ? err : new Error(String(err || 'API request failed'));
+  }
+}
+
 // Token storage helpers
 const TOKEN_KEY = 'pharmaintelligence_token';
 const USER_KEY = 'pharmaintelligence_user';
@@ -251,7 +257,8 @@ export const authApi = {
   async getCurrentUser(): Promise<User> {
     try {
       return await apiRequest<User>('/auth/me');
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       const stored = getStoredUser();
       if (stored) return stored;
       throw new Error('Unauthenticated');
@@ -291,7 +298,8 @@ export const facilitiesApi = {
       if (facilityType) params.set('facility_type', facilityType);
       const query = params.toString() ? `?${params.toString()}` : '';
       return await apiRequest<Facility[]>(`/facilities/${query}`);
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return [
         {
           id: 1,
@@ -382,7 +390,8 @@ export const medicinesApi = {
       if (isEssential !== undefined) params.set('is_essential', String(isEssential));
       const query = params.toString() ? `?${params.toString()}` : '';
       return await apiRequest<Medicine[]>(`/medicines/${query}`);
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return [
         {
           id: 1,
@@ -510,7 +519,8 @@ export const inventoryApi = {
         lead_time_days: item.lead_time_days ?? 25,
         stock_status: item.stock_status || (item.current_stock === 0 ? 'Stockout' : (item.current_stock < 1000 ? 'Understocked' : 'Adequate')),
       }));
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return [
         {
           id: 1,
@@ -608,7 +618,8 @@ export const inventoryApi = {
         created_at: item.created_at || item.transaction_date || new Date().toISOString(),
         created_by: item.created_by,
       }));
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return [
         {
           id: 101,
@@ -652,6 +663,15 @@ export const inventoryApi = {
       body: JSON.stringify(data),
     });
   },
+
+  async recalculateConsumption(facilityId?: number, windowDays = 90): Promise<{ inventories_updated: number; window_days: number }> {
+    const params = new URLSearchParams({ window_days: String(windowDays) });
+    if (facilityId) params.set('facility_id', String(facilityId));
+    return await apiRequest<{ inventories_updated: number; window_days: number }>(
+      `/inventory/recalculate-consumption?${params.toString()}`,
+      { method: 'POST' }
+    );
+  },
 };
 
 export const batchesApi = {
@@ -682,7 +702,8 @@ export const batchesApi = {
           days_to_expiry: item.days_to_expiry ?? diffDays,
         };
       });
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return [
         {
           id: 1,
@@ -758,7 +779,8 @@ export const dataQualityApi = {
   async getAssessment(facilityId: number): Promise<DataQualityScorecard> {
     try {
       return await apiRequest<DataQualityScorecard>(`/data-quality/facilities/${facilityId}/assessment`);
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return {
         facility_id: facilityId,
         facility_name: 'Tikur Anbessa Specialized Hospital',
@@ -786,7 +808,8 @@ export const dataQualityApi = {
       if (isResolved !== undefined) params.set('is_resolved', String(isResolved));
       const query = params.toString() ? `?${params.toString()}` : '';
       return await apiRequest<DataQualityIssue[]>(`/data-quality/issues${query}`);
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return [
         {
           id: 1,
@@ -865,7 +888,8 @@ export const forecastingApi = {
           volatility: raw.cv2 != null ? `CV² = ${raw.cv2.toFixed(2)}` : (raw.summary?.volatility || 'Low (CV² = 0.22)'),
         },
       };
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       // Mock generated points fallback
       const points = [];
       const now = new Date();
@@ -947,7 +971,8 @@ export const forecastingApi = {
         best_model: raw.recommended_model ? raw.recommended_model.replace(/_/g, ' ') : 'HistGradientBoosting (XGB)',
         models,
       };
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return {
         facility_id: facilityId,
         medicine_id: medicineId,
@@ -1008,7 +1033,8 @@ export const forecastingApi = {
       return await apiRequest<DecensoringAnalysisResponse>(
         `/forecasting/facilities/${facilityId}/medicines/${medicineId}/decensoring`
       );
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return {
         facility_id: facilityId,
         facility_name: 'Tikur Anbessa Specialized Hospital',
@@ -1058,7 +1084,8 @@ export const stockoutApi = {
         })),
         clinical_recommendation: item.recommended_action || item.clinical_recommendation || item.explanation || 'Review stock levels.',
       }));
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return [
         {
           facility_id: facilityId,
@@ -1158,7 +1185,8 @@ export const expiryApi = {
           action_recommendation: item.recommended_action || item.action_recommendation || item.explanation || 'Monitor under FEFO.',
         };
       });
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return [
         {
           facility_id: facilityId,
@@ -1197,6 +1225,17 @@ export const expiryApi = {
       ];
     }
   },
+
+  async reconcile(facilityId?: number): Promise<{
+    batches_expired: number;
+    units_expired: number;
+    estimated_value_lost_etb: number;
+    recommendations_cancelled: number;
+    expired_batch_ids: number[];
+  }> {
+    const query = facilityId ? `?facility_id=${facilityId}` : '';
+    return await apiRequest(`/expiry/reconcile${query}`, { method: 'POST' });
+  },
 };
 
 export const redistributionApi = {
@@ -1230,7 +1269,8 @@ export const redistributionApi = {
         recipient_deficit_resolved: true,
         rejection_reason: item.rejection_reason,
       }));
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return [
         {
           id: 1,
@@ -1369,7 +1409,8 @@ export const redistributionApi = {
         method: 'POST',
         body: JSON.stringify(params),
       });
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       const isEpidemic = params.scenario_type === 'epidemic_spike';
       const isLocal = params.scenario_type === 'local_cluster';
       return {
@@ -1418,7 +1459,8 @@ export const reportsApi = {
   async getSummary(): Promise<SystemSummary> {
     try {
       return await apiRequest<SystemSummary>('/reports/summary');
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return {
         total_facilities: 8,
         total_inventory_items: 80,
@@ -1433,7 +1475,8 @@ export const reportsApi = {
   async getFacilityReport(facilityId: number): Promise<FacilityReport> {
     try {
       return await apiRequest<FacilityReport>(`/reports/facility/${facilityId}`);
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return {
         facility_id: facilityId,
         facility_name: 'Tikur Anbessa Specialized Hospital',
@@ -1498,7 +1541,8 @@ export const usersApi = {
     try {
       const rows = await apiRequest<any[]>(`/users/?skip=${skip}&limit=${limit}`);
       return rows.map(normalizeUser);
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return [
         {
           id: 1,
@@ -1590,7 +1634,8 @@ export const auditLogsApi = {
       params.set('limit', String(limit));
       const query = `?${params.toString()}`;
       return await apiRequest<AuditLogEntry[]>(`/audit-logs/${query}`);
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return [
         {
           id: 101,
@@ -1664,7 +1709,8 @@ export const experimentsApi = {
   async list(): Promise<ExperimentRun[]> {
     try {
       return await apiRequest<ExperimentRun[]>('/experiments/');
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return [
         {
           experiment_id: 'EXP-ETH-001',
@@ -1710,7 +1756,8 @@ export const experimentsApi = {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       const algo = String(payload.algorithm || 'HistGradientBoosting + Croston-SBA Ensemble');
       const horizon = Number(payload.horizon_days || 90);
       return {
@@ -1739,7 +1786,8 @@ export const experimentsApi = {
   async listModels(): Promise<any[]> {
     try {
       return await apiRequest<any[]>('/experiments/models');
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return [];
     }
   },
@@ -1747,7 +1795,8 @@ export const experimentsApi = {
   async getBenchmarks(): Promise<any> {
     try {
       return await apiRequest<any>('/experiments/benchmarks');
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return null;
     }
   },
@@ -1771,7 +1820,8 @@ export const settingsApi = {
         localStorage.setItem('pharmaintelligence_settings', JSON.stringify(remote));
       }
       return remote;
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       if (typeof window !== 'undefined') {
         const saved = localStorage.getItem('pharmaintelligence_settings');
         if (saved) {
@@ -1795,7 +1845,8 @@ export const settingsApi = {
         method: 'PUT',
         body: JSON.stringify(settings),
       });
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return settings;
     }
   },
@@ -1819,7 +1870,8 @@ export const importsApi = {
       });
       if (!res.ok) throw new Error(`Preview failed with status ${res.status}`);
       return await res.json();
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return {
         filename: file.name,
         total_rows: 42,
@@ -1888,7 +1940,8 @@ export const importsApi = {
       });
       if (!res.ok) throw new Error(`Import failed with status ${res.status}`);
       return await res.json();
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return {
         message: 'Successfully ingested stock batch ledger.',
         rows_processed: 42,
@@ -1899,8 +1952,9 @@ export const importsApi = {
 
   async listImports(limit = 20): Promise<DataImportRecord[]> {
     try {
-      return await apiRequest<DataImportRecord[]>(`/imports/?limit=${limit}`);
-    } catch {
+      return await apiRequest<DataImportRecord[]>(`/imports/history?limit=${limit}`);
+    } catch (err) {
+      assertOfflineAllowed(err);
       return [
         {
           id: 1,
@@ -1939,7 +1993,8 @@ export const notificationsApi = {
       const q = facilityId ? `?facility_id=${facilityId}&limit=${limit}` : `?limit=${limit}`;
       const res = await apiRequest<NotificationItem[]>(`/notifications/${q}`);
       return res;
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       return [
         {
           id: 'notif-1',
@@ -1992,7 +2047,8 @@ export const notificationsApi = {
   async markRead(id: string): Promise<void> {
     try {
       await apiRequest(`/notifications/${id}/read`, { method: 'POST' });
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       // Ignored in offline fallback
     }
   },
@@ -2000,7 +2056,8 @@ export const notificationsApi = {
   async markAllRead(): Promise<void> {
     try {
       await apiRequest('/notifications/read-all', { method: 'POST' });
-    } catch {
+    } catch (err) {
+      assertOfflineAllowed(err);
       // Ignored in offline fallback
     }
   },

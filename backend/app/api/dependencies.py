@@ -31,13 +31,13 @@ def get_current_user(
 
     try:
         payload = decode_jwt_token(token, expected_type="access")
-        if is_token_revoked(payload.get("jti")):
+        if is_token_revoked(payload.get("jti"), db=db):
             raise credentials_exception
         user_id_str: Optional[str] = payload.get("sub")
         if user_id_str is None:
             raise credentials_exception
         user_id = int(user_id_str)
-        if is_user_session_invalidated(user_id, payload.get("iat")):
+        if is_user_session_invalidated(user_id, payload.get("iat"), db=db):
             raise credentials_exception
     except (JWTError, ValueError):
         raise credentials_exception

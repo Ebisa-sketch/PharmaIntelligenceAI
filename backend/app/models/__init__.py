@@ -14,6 +14,7 @@ from app.models.recommendation import RedistributionRecommendation
 from app.models.audit_log import AuditLog
 from app.models.system_setting import SystemConfiguration
 from app.models.experiment import ModelExperiment
+from app.models.auth_persistence import RevokedToken, UserSessionRevocation, NotificationRead
 
 __all__ = [
     "Role",
@@ -31,4 +32,7 @@ __all__ = [
     "AuditLog",
     "SystemConfiguration",
     "ModelExperiment",
+    "RevokedToken",
+    "UserSessionRevocation",
+    "NotificationRead",
 ]

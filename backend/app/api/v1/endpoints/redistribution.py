@@ -42,6 +42,7 @@ def _enforce_recommendation_facility_scope(
 @router.post("/optimize", response_model=List[RedistributionResponse], summary="Run MILP redistribution optimizer")
 def run_optimization(
     params: RedistributionOptimizationRun,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacy_manager"])),
 ):
@@ -52,8 +53,10 @@ def run_optimization(
     - Generates cost-optimal lateral transfer recommendations with shelf-life viability
     """
     service = RedistributionService(db)
-    recs = service.optimize_and_generate_recommendations(params)
-    return service.get_recommendations()[:len(recs)]
+    recs = service.optimize_and_generate_recommendations(
+        params, user_id=current_user.id, ip_address=get_client_ip(request)
+    )
+    return service.serialize_recommendations(recs)
 
 
 @router.get("/recommendations", response_model=List[RedistributionResponse], summary="List lateral transfer proposals")
