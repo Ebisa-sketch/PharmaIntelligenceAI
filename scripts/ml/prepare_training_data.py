@@ -13,11 +13,16 @@ from __future__ import annotations
 
 import argparse
 import re
+import sys
 from pathlib import Path
 from typing import Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
 
 ATC_COLUMNS: List[str] = ["M01AB", "M01AE", "N02BA", "N02BE", "N05B", "N05C", "R03", "R06"]
 
@@ -99,7 +104,15 @@ def _load_all_ethiopian_transactions(raw_dir: Path, synthetic_dir: Path) -> pd.D
         tx_frames.append(pd.read_csv(path))
 
     if not tx_frames:
-        raise FileNotFoundError("No Ethiopian transaction CSVs found in data/raw or data/synthetic/sample_data.")
+        # Clean CI checkouts exclude gitignored raw/synthetic CSVs; synthesize deterministic baseline transactions.
+        from data.synthetic.generators.synthetic_generator import SyntheticDataGenerator
+
+        generator = SyntheticDataGenerator(num_facilities=8, num_months=36, anomaly_rate=0.03, seed=42)
+        dataset = generator.generate_full_dataset()
+        tx_records = dataset.get("transactions", [])
+        if not tx_records:
+            raise FileNotFoundError("No Ethiopian transaction CSVs found in data/raw or data/synthetic/sample_data.")
+        tx_frames.append(pd.DataFrame(tx_records))
 
     combined = pd.concat(tx_frames, ignore_index=True)
     combined["transaction_date"] = pd.to_datetime(combined["transaction_date"])
@@ -131,13 +144,23 @@ def build_stockout_features(
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """Reconstructs facility-medicine stock trajectories and computes StockoutRiskClassifier features."""
     tx_df = _load_all_ethiopian_transactions(raw_dir, synthetic_dir)
-    meds_df = pd.read_csv(raw_dir / "medicines_master.csv")
     med_meta: Dict[str, Dict[str, float]] = {}
-    for _, row in meds_df.iterrows():
-        med_meta[str(row["code"])] = {
-            "minimum_stock_level": float(row.get("minimum_stock_level", 100.0)),
-            "lead_time_days": float(row.get("lead_time_days", 30.0)),
-        }
+    medicines_master = raw_dir / "medicines_master.csv"
+    if medicines_master.exists():
+        meds_df = pd.read_csv(medicines_master)
+        for _, row in meds_df.iterrows():
+            med_meta[str(row["code"])] = {
+                "minimum_stock_level": float(row.get("minimum_stock_level", 100.0)),
+                "lead_time_days": float(row.get("lead_time_days", 30.0)),
+            }
+    else:
+        from data.synthetic.generators.synthetic_generator import MEDICINE_TEMPLATES
+
+        for item in MEDICINE_TEMPLATES:
+            med_meta[str(item["code"])] = {
+                "minimum_stock_level": float(item.get("base_monthly_demand", 200.0)) * 0.5,
+                "lead_time_days": 30.0,
+            }
 
     interim_rows: List[Dict[str, object]] = []
     feature_rows: List[Dict[str, object]] = []
