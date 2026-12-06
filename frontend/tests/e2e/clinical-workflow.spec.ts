@@ -17,6 +17,13 @@ test.describe('PharmaIntelligence AI Clinical UI Workflows', () => {
     await page.getByRole('button', { name: /Authenticate & Launch/i }).click();
     await expect(page).toHaveURL(/\/dashboard/);
 
+    // Verify interactive Overview Dashboard controls & filters
+    await expect(page.getByText('Executive Supply Chain Overview')).toBeVisible();
+    await page.getByRole('button', { name: '30D' }).click();
+    await page.getByRole('button', { name: /stockout/i }).first().click();
+    await page.getByRole('button', { name: /all \(/i }).click();
+    await page.getByRole('button', { name: /Refresh/i }).click();
+
     // Verify sidebar collapse keeps logout button accessible
     const collapseBtn = page.getByTitle('Collapse Sidebar');
     if (await collapseBtn.isVisible()) {

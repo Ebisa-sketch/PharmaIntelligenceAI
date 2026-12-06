@@ -20,7 +20,6 @@ import {
   LogOut,
   ChevronRight,
   ChevronLeft,
-  Shield,
   Activity,
   Menu,
   X,
@@ -29,12 +28,8 @@ import {
   ShieldCheck,
   Settings as SettingsIcon,
   Bell,
-  Sparkles,
-  ExternalLink,
-  Info,
   UploadCloud,
 } from 'lucide-react';
-import Tooltip from '@/components/ui/Tooltip';
 import { notificationsApi } from '@/lib/api';
 import { NotificationItem } from '@/types';
 
@@ -42,7 +37,6 @@ interface NavItem {
   name: string;
   href: string;
   icon: React.ElementType;
-  badge?: string;
   roles?: string[];
 }
 
@@ -62,10 +56,10 @@ const navSections: { title: string; items: NavItem[] }[] = [
     title: 'AI Decision Engines',
     items: [
       { name: 'Demand Forecasting', href: '/forecasting', icon: TrendingUp },
-      { name: 'Stockout Intelligence', href: '/stockout-intelligence', icon: AlertTriangle, badge: 'Live' },
+      { name: 'Stockout Intelligence', href: '/stockout-intelligence', icon: AlertTriangle },
       { name: 'Expiry Prevention', href: '/expiry-prevention', icon: Clock },
-      { name: 'Redistribution Optimizer', href: '/redistribution', icon: RefreshCw, badge: 'MILP' },
-      { name: 'AI Model Laboratory', href: '/ai-laboratory', icon: Cpu, badge: 'Research' },
+      { name: 'Redistribution Optimizer', href: '/redistribution', icon: RefreshCw },
+      { name: 'AI Model Laboratory', href: '/ai-laboratory', icon: Cpu },
     ],
   },
   {
@@ -151,7 +145,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     await notificationsApi.markAllRead();
   };
 
-  // Close notifications on outside click
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
@@ -176,34 +169,43 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return false;
   };
 
+  const unreadCount = liveAlerts.filter((a) => !a.isRead).length;
+  const currentSectionTitle =
+    pathname.split('/')[1]?.replace(/-/g, ' ') || 'Executive Overview';
+
   return (
     <div className="h-screen w-screen overflow-hidden flex bg-slate-50 text-slate-900 font-sans">
       {/* Mobile Backdrop */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-xs lg:hidden"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
 
-      {/* Sidebar Navigation */}
+      {/* Executive Clinical Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 h-screen bg-slate-900 text-slate-100 flex flex-col border-r border-slate-800 transition-all duration-200 lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 h-screen bg-[#081020] text-slate-100 flex flex-col border-r border-slate-800/80 transition-all duration-200 lg:translate-x-0 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-        } lg:static lg:h-screen lg:shrink-0 ${desktopCollapsed ? 'lg:w-20' : 'lg:w-64'} w-64`}
+        } lg:static lg:h-screen lg:shrink-0 ${desktopCollapsed ? 'lg:w-[76px]' : 'lg:w-[264px]'} w-[264px]`}
       >
         {/* Brand Header */}
-        <div className="h-16 flex items-center justify-between px-4 sm:px-6 border-b border-slate-800 bg-slate-950/40">
-          <Link href="/dashboard" className="flex items-center gap-2.5 overflow-hidden">
-            <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white shadow-md shadow-blue-500/20 shrink-0">
-              <Shield className="w-4 h-4" />
+        <div className="h-16 flex items-center justify-between px-4 border-b border-slate-800/80 bg-[#050b18]">
+          <Link
+            href="/dashboard"
+            className={`flex items-center gap-3 overflow-hidden ${
+              desktopCollapsed ? 'mx-auto' : ''
+            }`}
+          >
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 via-sky-600 to-emerald-600 flex items-center justify-center text-white shadow-md shadow-blue-900/40 shrink-0">
+              <Activity className="w-4 h-4" strokeWidth={2.4} />
             </div>
             {!desktopCollapsed && (
-              <div className="truncate">
-                <span className="font-bold text-base tracking-tight text-white block truncate">
+              <div className="min-w-0">
+                <span className="font-bold text-[15px] tracking-tight text-white block truncate leading-tight">
                   PharmaIntelligence
                 </span>
-                <span className="text-[10px] block text-blue-400 font-medium -mt-1 tracking-wider uppercase truncate">
+                <span className="text-[10px] block text-slate-400 font-semibold tracking-[0.08em] uppercase truncate mt-0.5">
                   Ethiopian Health DSS
                 </span>
               </div>
@@ -211,74 +213,82 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </Link>
           <button
             onClick={() => setMobileMenuOpen(false)}
-            className="text-slate-400 hover:text-white lg:hidden"
+            className="text-slate-400 hover:text-white lg:hidden p-1 rounded-md hover:bg-slate-800"
             aria-label="Close Sidebar"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Navigation Items */}
-        <nav className="flex-1 px-3 py-4 space-y-5 overflow-y-auto">
+        {/* Navigation Links */}
+        <nav className="flex-1 px-3 py-5 space-y-6 overflow-y-auto">
           {navSections.map((section) => {
             const visibleItems = section.items.filter(canViewItem);
             if (visibleItems.length === 0) return null;
             return (
-            <div key={section.title} className="space-y-1">
-              {!desktopCollapsed && (
-                <div className="px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5 truncate">
-                  {section.title}
-                </div>
-              )}
-              {visibleItems.map((item) => {
-                const active = isActive(item.href);
-                const Icon = item.icon;
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href as any}
-                    onClick={() => setMobileMenuOpen(false)}
-                    title={desktopCollapsed ? item.name : undefined}
-                    className={`flex items-center ${desktopCollapsed ? 'justify-center px-2' : 'justify-between px-3'} py-2 text-xs font-medium rounded-lg transition-all ${
-                      active
-                        ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 truncate">
-                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-slate-400'}`} />
-                      {!desktopCollapsed && <span className="truncate">{item.name}</span>}
-                    </div>
-                    {!desktopCollapsed && item.badge && (
-                      <span
-                        className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
-                          active
-                            ? 'bg-white/20 text-white'
-                            : 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
-                        }`}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
-                  </Link>
-                );
-              })}
-            </div>
+              <div key={section.title} className="space-y-1">
+                {!desktopCollapsed && (
+                  <div className="px-3 text-[10px] font-bold text-slate-400/90 uppercase tracking-[0.09em] mb-2 truncate">
+                    {section.title}
+                  </div>
+                )}
+                {visibleItems.map((item) => {
+                  const active = isActive(item.href);
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href as any}
+                      onClick={() => setMobileMenuOpen(false)}
+                      title={desktopCollapsed ? item.name : undefined}
+                      className={`group relative flex items-center ${
+                        desktopCollapsed ? 'justify-center px-2' : 'px-3'
+                      } py-2.5 text-[13px] font-medium rounded-lg transition-all ${
+                        active
+                          ? 'bg-blue-600/20 text-white font-semibold border border-blue-500/30 shadow-xs'
+                          : 'text-slate-300 border border-transparent hover:bg-slate-800/70 hover:text-white'
+                      }`}
+                    >
+                      {active && !desktopCollapsed && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-blue-400"
+                        />
+                      )}
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Icon
+                          className={`w-4 h-4 shrink-0 transition-colors ${
+                            active
+                              ? 'text-blue-400'
+                              : 'text-slate-400 group-hover:text-slate-200'
+                          }`}
+                        />
+                        {!desktopCollapsed && <span className="truncate">{item.name}</span>}
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>
 
-        {/* Desktop Collapse Toggle */}
-        <div className="hidden lg:flex items-center justify-end px-3 py-2 border-t border-slate-800/80">
+        {/* Desktop Collapse Control */}
+        <div className="hidden lg:flex items-center justify-between px-3 py-2.5 border-t border-slate-800/80 bg-[#060d1b]">
+          {!desktopCollapsed && (
+            <span className="text-[11px] font-mono text-slate-500 px-1">v1.0 • DSS</span>
+          )}
           <button
             onClick={() => setDesktopCollapsed(!desktopCollapsed)}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            className={`p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 transition ${
+              desktopCollapsed ? 'mx-auto' : ''
+            }`}
             title={desktopCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
           >
             {desktopCollapsed ? (
               <ChevronRight className="w-4 h-4" />
             ) : (
-              <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+              <div className="flex items-center gap-1 text-[11px] font-medium text-slate-400">
                 <ChevronLeft className="w-3.5 h-3.5" />
                 <span>Collapse</span>
               </div>
@@ -286,19 +296,23 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </button>
         </div>
 
-        {/* User Card & Logout in Sidebar Footer */}
-        <div className="p-3 border-t border-slate-800 bg-slate-950/60">
-          <div className={`flex ${desktopCollapsed ? 'flex-col gap-2 items-center' : 'items-center justify-between'} p-2 rounded-lg bg-slate-800/60 border border-slate-700/60`}>
-            <div className="flex items-center gap-2.5 overflow-hidden">
-              <div className="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
+        {/* User Footer Card */}
+        <div className="p-3 border-t border-slate-800/80 bg-[#050b18]">
+          <div
+            className={`flex ${
+              desktopCollapsed ? 'flex-col gap-2 items-center py-2' : 'items-center justify-between p-2.5'
+            } rounded-xl bg-slate-900/90 border border-slate-800`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
                 {user?.full_name?.charAt(0) || 'U'}
               </div>
               {!desktopCollapsed && (
-                <div className="truncate">
+                <div className="min-w-0">
                   <div className="text-xs font-semibold text-white truncate">
                     {user?.full_name || 'System User'}
                   </div>
-                  <div className="text-[10px] text-blue-400 font-medium capitalize truncate">
+                  <div className="text-[11px] text-slate-400 font-medium capitalize truncate">
                     {user?.role?.replace(/_/g, ' ') || 'Healthcare Staff'}
                   </div>
                 </div>
@@ -308,7 +322,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               onClick={() => logout()}
               title="Logout"
               aria-label="Logout"
-              className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-md transition-colors"
+              className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors shrink-0"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -318,126 +332,121 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col h-screen min-w-0 overflow-hidden">
-        {/* Top Header */}
-        <header className="h-16 shrink-0 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between z-30 shadow-xs">
-          <div className="flex items-center gap-3">
+        {/* Clean Executive Top Header */}
+        <header className="h-16 shrink-0 bg-white border-b border-slate-200/90 px-4 sm:px-6 flex items-center justify-between z-30">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
-              className="p-2 -ml-2 text-slate-600 hover:text-slate-900 lg:hidden"
+              className="p-2 -ml-2 text-slate-600 hover:text-slate-900 lg:hidden rounded-lg hover:bg-slate-100"
               aria-label="Open Sidebar"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 text-xs text-slate-500">
-              <span className="font-semibold text-slate-800">Operational Console</span>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-              <span className="text-slate-600 capitalize font-medium">
-                {pathname.split('/')[1]?.replace(/-/g, ' ') || 'Dashboard'}
+            <div className="flex items-center gap-2 text-xs text-slate-500 min-w-0">
+              <span className="font-semibold text-slate-800 hidden sm:inline">Operational Console</span>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" />
+              <span className="text-slate-900 capitalize font-semibold truncate text-sm sm:text-xs">
+                {currentSectionTitle}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 sm:gap-3">
-            {/* Research Environment Badge */}
-            <Tooltip content="Synthetic research testbed calibrated to Ethiopian Health Tier protocols. Real patient records are not stored.">
-              <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-xs font-medium cursor-help">
-                <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                <span>Demonstration Sandbox</span>
-              </div>
-            </Tooltip>
+          <div className="flex items-center gap-3">
+            {/* Concise System Status */}
+            <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-50 border border-slate-200 text-xs font-medium text-slate-700">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              <span>Decision Support Ready</span>
+            </div>
 
-            {/* Simulation Node Badge */}
-            <Tooltip content="Discrete-event simulation engine active for multi-facility demand and lead time distribution.">
-              <div className="flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-medium cursor-help">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                <span className="hidden sm:inline">Simulation Node</span> Active
-              </div>
-            </Tooltip>
-
-            {/* Notifications Dropdown Container */}
+            {/* Notifications Dropdown */}
             <div className="relative" ref={notifRef}>
               <button
                 onClick={() => setNotificationsOpen(!notificationsOpen)}
-                className={`p-2 rounded-lg transition-colors relative ${
-                  notificationsOpen ? 'bg-slate-100 text-slate-900' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                className={`p-2 rounded-lg border transition-colors relative ${
+                  notificationsOpen
+                    ? 'bg-slate-100 border-slate-300 text-slate-900'
+                    : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
                 }`}
                 title="Notifications"
                 aria-expanded={notificationsOpen}
               >
                 <Bell className="w-4 h-4" />
-                {liveAlerts.some(a => !a.isRead) && (
-                  <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-rose-500 rounded-full animate-ping"></span>
-                )}
-                {liveAlerts.some(a => !a.isRead) && (
-                  <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-rose-500 rounded-full"></span>
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                    {unreadCount}
+                  </span>
                 )}
               </button>
 
-              {/* Notification Popover Dropdown */}
               {notificationsOpen && (
                 <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-xl shadow-xl border border-slate-200 py-3 z-50 text-xs">
-                  <div className="flex items-center justify-between px-4 pb-2 border-b border-slate-100">
-                    <div className="font-semibold text-slate-900 flex items-center gap-1.5">
-                      <Bell className="w-3.5 h-3.5 text-blue-600" /> Priority Alerts
-                    </div>
+                  <div className="flex items-center justify-between px-4 pb-2.5 border-b border-slate-100">
+                    <span className="font-semibold text-slate-900">Priority Alerts</span>
                     <div className="flex items-center gap-2">
-                      {liveAlerts.some((a) => !a.isRead) && (
+                      {unreadCount > 0 && (
                         <button
                           type="button"
                           onClick={handleMarkAllHeaderRead}
-                          className="text-[10px] text-blue-600 hover:text-blue-700 font-semibold"
+                          className="text-[11px] text-blue-600 hover:text-blue-700 font-semibold"
                         >
                           Mark all read
                         </button>
                       )}
-                      <span className="text-[10px] bg-rose-100 text-rose-700 font-bold px-1.5 py-0.5 rounded">
-                        {liveAlerts.filter(a => !a.isRead).length || 0} Unresolved
+                      <span className="text-[10px] bg-slate-100 text-slate-700 font-bold px-2 py-0.5 rounded-full">
+                        {unreadCount} Unread
                       </span>
                     </div>
                   </div>
 
                   <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
                     {(notificationsLoaded ? liveAlerts : QUICK_ALERTS).length === 0 ? (
-                      <div className="px-4 py-6 text-center text-slate-400">
+                      <div className="px-4 py-6 text-center text-slate-500">
                         All alerts reviewed. Zero active anomalies.
                       </div>
                     ) : (
                       (notificationsLoaded ? liveAlerts : QUICK_ALERTS).map((alert: any) => (
-                      <Link
-                        key={alert.id}
-                        href={(alert.actionUrl || alert.href || '/notifications') as any}
-                        onClick={() => handleAlertClick(alert)}
-                        className={`block px-4 py-2.5 hover:bg-slate-50 transition ${alert.isRead ? 'opacity-65' : ''}`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
-                              alert.severity === 'critical'
-                                ? 'bg-rose-100 text-rose-800'
-                                : alert.severity === 'high'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-blue-100 text-blue-800'
-                            }`}
-                          >
-                            {alert.severity}
-                          </span>
-                          <span className="text-[10px] text-slate-400">
-                            {alert.timestamp ? new Date(alert.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : (alert.time || 'recent')}
-                          </span>
-                        </div>
-                        <div className="font-semibold text-slate-900 mt-1 truncate">
-                          {alert.title}
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5 truncate">
-                          {alert.facility}
-                        </div>
-                      </Link>
+                        <Link
+                          key={alert.id}
+                          href={(alert.actionUrl || alert.href || '/notifications') as any}
+                          onClick={() => handleAlertClick(alert)}
+                          className={`block px-4 py-2.5 hover:bg-slate-50 transition ${
+                            alert.isRead ? 'opacity-65' : ''
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                                alert.severity === 'critical'
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : alert.severity === 'high'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-blue-100 text-blue-800'
+                              }`}
+                            >
+                              {alert.severity}
+                            </span>
+                            <span className="text-[11px] text-slate-400">
+                              {alert.timestamp
+                                ? new Date(alert.timestamp).toLocaleTimeString([], {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })
+                                : alert.time || 'Recent'}
+                            </span>
+                          </div>
+                          <div className="font-semibold text-slate-900 mt-1 truncate">
+                            {alert.title}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                            {alert.facility}
+                          </div>
+                        </Link>
                       ))
                     )}
                   </div>
 
-                  <div className="px-4 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                    <span className="text-slate-400">Alert dispatch channel active</span>
+                  <div className="px-4 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px]">
+                    <span className="text-slate-400">Clinical Alert Stream</span>
                     <Link
                       href="/notifications"
                       onClick={() => setNotificationsOpen(false)}
@@ -450,22 +459,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               )}
             </div>
 
-            {/* Current Facility Badge */}
+            {/* Current Facility Indicator */}
             <div className="text-right hidden xl:block border-l border-slate-200 pl-3">
-              <div className="text-xs font-semibold text-slate-900 truncate max-w-[200px]">
+              <div className="text-xs font-semibold text-slate-900 truncate max-w-[210px]">
                 {user?.facility_name || 'Tikur Anbessa Specialized Hospital'}
               </div>
-              <div className="text-[11px] text-slate-500">
-                Facility Code: {user?.facility_id ? `ETH-FAC-${user.facility_id}` : 'ETH-ADD-TASH'}
+              <div className="text-[11px] font-mono text-slate-500">
+                {user?.facility_id ? `ETH-FAC-${user.facility_id}` : 'ETH-ADD-TASH'}
               </div>
             </div>
           </div>
         </header>
 
         {/* Main Body */}
-        <main className="flex-1 p-4 sm:p-6 md:p-8 overflow-y-auto">
-          {children}
-        </main>
+        <main className="flex-1 p-4 sm:p-6 md:p-8 overflow-y-auto">{children}</main>
       </div>
     </div>
   );
