@@ -1,0 +1,199 @@
+{
+  "experiment": "experiment_001_demand_decensoring_and_forecasting",
+  "seed": 42,
+  "syntetos_boylan": {
+    "adi": 1.0,
+    "cv2": 0.014,
+    "category": "smooth",
+    "recommended_model": "gradient_boosting"
+  },
+  "champion_model": "moving_average",
+  "rolling_origin_comparison": [
+    {
+      "model_type": "moving_average",
+      "splits": 4,
+      "rmse": 16.85,
+      "mae": 14.1,
+      "wape": 5.06,
+      "mase": 1.028,
+      "picp_90": 1.0,
+      "split_details": [
+        {
+          "origin_index": 8,
+          "train_length": 8,
+          "horizon": 3,
+          "mae": 20.92,
+          "rmse": 24.09,
+          "picp_90": 1.0
+        },
+        {
+          "origin_index": 10,
+          "train_length": 10,
+          "horizon": 3,
+          "mae": 9.07,
+          "rmse": 9.39,
+          "picp_90": 1.0
+        },
+        {
+          "origin_index": 12,
+          "train_length": 12,
+          "horizon": 3,
+          "mae": 13.13,
+          "rmse": 13.75,
+          "picp_90": 1.0
+        },
+        {
+          "origin_index": 14,
+          "train_length": 14,
+          "horizon": 3,
+          "mae": 13.27,
+          "rmse": 16.68,
+          "picp_90": 1.0
+        }
+      ]
+    },
+    {
+      "model_type": "exponential_smoothing",
+      "splits": 4,
+      "rmse": 16.85,
+      "mae": 14.1,
+      "wape": 5.06,
+      "mase": 1.028,
+      "picp_90": 1.0,
+      "split_details": [
+        {
+          "origin_index": 8,
+          "train_length": 8,
+          "horizon": 3,
+          "mae": 20.92,
+          "rmse": 24.09,
+          "picp_90": 1.0
+        },
+        {
+          "origin_index": 10,
+          "train_length": 10,
+          "horizon": 3,
+          "mae": 9.07,
+          "rmse": 9.39,
+          "picp_90": 1.0
+        },
+        {
+          "origin_index": 12,
+          "train_length": 12,
+          "horizon": 3,
+          "mae": 13.13,
+          "rmse": 13.75,
+          "picp_90": 1.0
+        },
+        {
+          "origin_index": 14,
+          "train_length": 14,
+          "horizon": 3,
+          "mae": 13.27,
+          "rmse": 16.68,
+          "picp_90": 1.0
+        }
+      ]
+    },
+    {
+      "model_type": "ensemble",
+      "splits": 4,
+      "rmse": 16.85,
+      "mae": 14.1,
+      "wape": 5.06,
+      "mase": 1.028,
+      "picp_90": 1.0,
+      "split_details": [
+        {
+          "origin_index": 8,
+          "train_length": 8,
+          "horizon": 3,
+          "mae": 20.92,
+          "rmse": 24.09,
+          "picp_90": 1.0
+        },
+        {
+          "origin_index": 10,
+          "train_length": 10,
+          "horizon": 3,
+          "mae": 9.07,
+          "rmse": 9.39,
+          "picp_90": 1.0
+        },
+        {
+          "origin_index": 12,
+          "train_length": 12,
+          "horizon": 3,
+          "mae": 13.13,
+          "rmse": 13.75,
+          "picp_90": 1.0
+        },
+        {
+          "origin_index": 14,
+          "train_length": 14,
+          "horizon": 3,
+          "mae": 13.27,
+          "rmse": 16.68,
+          "picp_90": 1.0
+        }
+      ]
+    },
+    {
+      "model_type": "croston_sba",
+      "splits": 4,
+      "rmse": 57.42,
+      "mae": 56.7,
+      "wape": 20.34,
+      "mase": 4.133,
+      "picp_90": 0.0,
+      "split_details": [
+        {
+          "origin_index": 8,
+          "train_length": 8,
+          "horizon": 3,
+          "mae": 54.92,
+          "rmse": 55.27,
+          "picp_90": 0.0
+        },
+        {
+          "origin_index": 10,
+          "train_length": 10,
+          "horizon": 3,
+          "mae": 51.64,
+          "rmse": 52.76,
+          "picp_90": 0.0
+        },
+        {
+          "origin_index": 12,
+          "train_length": 12,
+          "horizon": 3,
+          "mae": 59.03,
+          "rmse": 59.17,
+          "picp_90": 0.0
+        },
+        {
+          "origin_index": 14,
+          "train_length": 14,
+          "horizon": 3,
+          "mae": 61.19,
+          "rmse": 62.05,
+          "picp_90": 0.0
+        }
+      ]
+    }
+  ],
+  "ml_holdout_benchmarks": {
+    "hist_gradient_boosting": {
+      "mae": 45.29,
+      "rmse": 45.4736,
+      "mape": 14.8339,
+      "wape": 14.8492
+    },
+    "mlp_sequence_regressor": {
+      "mae": 92.7133,
+      "rmse": 112.2927,
+      "mape": 30.3267,
+      "wape": 30.3978
+    }
+  }
+}

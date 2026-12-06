@@ -1,0 +1,117 @@
+{
+  "experiment": "experiment_003_empirical_atc_and_stress_suite",
+  "seed": 42,
+  "ml_evaluation": {
+    "forecasting": {
+      "model_path": "C:\\Users\\hp\\AppData\\Local\\Temp\\tmp7fsq7vn5\\models\\forecasting\\forecasting_model.joblib",
+      "dataset_path": "C:\\Users\\hp\\AppData\\Local\\Temp\\tmp7fsq7vn5\\processed\\forecasting_features.csv",
+      "holdout_samples": 3338,
+      "metrics": {
+        "rmse": 20.1346,
+        "mae": 11.2228,
+        "wape": 0.2035,
+        "r2_score": 0.9155
+      },
+      "status": "PASS"
+    },
+    "stockout_classifier": {
+      "model_path": "C:\\Users\\hp\\AppData\\Local\\Temp\\tmp7fsq7vn5\\models\\stockout\\stockout_classifier.joblib",
+      "dataset_path": "C:\\Users\\hp\\AppData\\Local\\Temp\\tmp7fsq7vn5\\processed\\stockout_features.csv",
+      "holdout_samples": 176,
+      "metrics": {
+        "precision": 0.625,
+        "recall": 1.0,
+        "f1_score": 0.7692,
+        "roc_auc": 1.0,
+        "brier_score": 0.0087
+      },
+      "status": "PASS"
+    }
+  },
+  "fefo_vs_fifo_expiry": {
+    "fefo_wastage_units": 0.0,
+    "fifo_wastage_units": 0.0,
+    "units_saved_by_fefo": 0.0,
+    "etb_saved_by_fefo": 0.0
+  },
+  "scenario_benchmarks": {
+    "expiry": [
+      {
+        "Metric": "total_service_level",
+        "Heuristic_Baseline": 0.9491,
+        "Optimized_MILP": 1.0,
+        "Improvement_Pct": 5.36
+      },
+      {
+        "Metric": "total_stockout_events",
+        "Heuristic_Baseline": 7.0,
+        "Optimized_MILP": 0.0,
+        "Improvement_Pct": 100.0
+      },
+      {
+        "Metric": "total_expired_units",
+        "Heuristic_Baseline": 44.0,
+        "Optimized_MILP": 0.0,
+        "Improvement_Pct": 100.0
+      },
+      {
+        "Metric": "total_operational_cost",
+        "Heuristic_Baseline": 17544.0,
+        "Optimized_MILP": 14384.0,
+        "Improvement_Pct": 18.01
+      }
+    ],
+    "stockout": [
+      {
+        "Metric": "total_service_level",
+        "Heuristic_Baseline": 0.6584,
+        "Optimized_MILP": 0.8125,
+        "Improvement_Pct": 23.41
+      },
+      {
+        "Metric": "total_stockout_events",
+        "Heuristic_Baseline": 50.0,
+        "Optimized_MILP": 27.0,
+        "Improvement_Pct": 46.0
+      },
+      {
+        "Metric": "total_expired_units",
+        "Heuristic_Baseline": 0.0,
+        "Optimized_MILP": 0.0,
+        "Improvement_Pct": 0.0
+      },
+      {
+        "Metric": "total_operational_cost",
+        "Heuristic_Baseline": 83046.0,
+        "Optimized_MILP": 50411.4,
+        "Improvement_Pct": 39.3
+      }
+    ],
+    "redistribution": [
+      {
+        "Metric": "total_service_level",
+        "Heuristic_Baseline": 0.8019,
+        "Optimized_MILP": 0.9111,
+        "Improvement_Pct": 13.62
+      },
+      {
+        "Metric": "total_stockout_events",
+        "Heuristic_Baseline": 29.0,
+        "Optimized_MILP": 13.0,
+        "Improvement_Pct": 55.17
+      },
+      {
+        "Metric": "total_expired_units",
+        "Heuristic_Baseline": 0.0,
+        "Optimized_MILP": 0.0,
+        "Improvement_Pct": 0.0
+      },
+      {
+        "Metric": "total_operational_cost",
+        "Heuristic_Baseline": 31111.0,
+        "Optimized_MILP": 19743.0,
+        "Improvement_Pct": 36.54
+      }
+    ]
+  }
+}
