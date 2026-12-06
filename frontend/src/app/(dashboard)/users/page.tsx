@@ -237,8 +237,8 @@ export default function UsersPage() {
           <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
             Security Authentication
           </div>
-          <div className="text-2xl font-bold text-blue-600 mt-1">JWT + Argon2id</div>
-          <div className="text-[11px] text-blue-700 mt-0.5">Zero plain-text password storage</div>
+          <div className="text-2xl font-bold text-blue-600 mt-1">JWT + Bcrypt</div>
+          <div className="text-[11px] text-blue-700 mt-0.5">Salted adaptive hashing &amp; rotation</div>
         </div>
       </div>
 

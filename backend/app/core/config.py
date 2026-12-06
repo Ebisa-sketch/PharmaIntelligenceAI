@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "default-insecure-secret-key-change-in-production-32-bytes"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 1 day
+    JWT_ISSUER: str = "pharmaintelligence-api"
+    JWT_AUDIENCE: str = "pharmaintelligence-web"
+    BCRYPT_ROUNDS: int = 12
 
     # Initial Bootstrap Credentials (used only when users table is empty)
     INITIAL_ADMIN_EMAIL: str = "admin@pharmaintelligence.et"

@@ -3,7 +3,15 @@ from typing import Optional
 from jose import JWTError, jwt
 from sqlalchemy.orm import Session
 from app.core.config import settings
-from app.core.security import verify_password, create_access_token, create_refresh_token, is_token_revoked
+from app.core.security import (
+    verify_password,
+    verify_password_dummy,
+    create_access_token,
+    create_refresh_token,
+    decode_jwt_token,
+    is_token_revoked,
+    is_user_session_invalidated,
+)
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth import Token, UserSummary
@@ -16,8 +24,13 @@ class AuthService:
         self.user_repo = UserRepository(db)
 
     def authenticate_user(self, email: str, password: str) -> Optional[User]:
-        user = self.user_repo.get_by_email(email)
-        if not user or not user.is_active:
+        normalized_email = (email or "").strip().lower()
+        user = self.user_repo.get_by_email(normalized_email)
+        if not user:
+            verify_password_dummy()
+            return None
+        if not user.is_active:
+            verify_password_dummy()
             return None
         if not verify_password(password, user.hashed_password):
             return None
@@ -43,11 +56,7 @@ class AuthService:
 
     def refresh_token(self, token_str: str) -> Optional[Token]:
         try:
-            payload = jwt.decode(
-                token_str, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
-            )
-            if payload.get("type") == "password_reset":
-                return None
+            payload = decode_jwt_token(token_str, expected_type="refresh")
             if is_token_revoked(payload.get("jti")):
                 return None
             user_id_str = payload.get("sub")
@@ -55,6 +64,8 @@ class AuthService:
                 return None
             user = self.user_repo.get(int(user_id_str))
             if not user or not user.is_active:
+                return None
+            if is_user_session_invalidated(user.id, payload.get("iat")):
                 return None
             return self.create_user_token(user)
         except (JWTError, ValueError):

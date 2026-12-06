@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.permissions import RoleEnum, ROLE_ALIASES
-from app.core.security import is_token_revoked
+from app.core.security import decode_jwt_token, is_token_revoked, is_user_session_invalidated
 from app.database.session import get_db
 from app.models.user import User
 
@@ -30,18 +30,15 @@ def get_current_user(
         raise credentials_exception
 
     try:
-        payload = jwt.decode(
-            token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
-        )
-        token_type = payload.get("type", "access")
-        if token_type != "access":
-            raise credentials_exception
+        payload = decode_jwt_token(token, expected_type="access")
         if is_token_revoked(payload.get("jti")):
             raise credentials_exception
         user_id_str: Optional[str] = payload.get("sub")
         if user_id_str is None:
             raise credentials_exception
         user_id = int(user_id_str)
+        if is_user_session_invalidated(user_id, payload.get("iat")):
+            raise credentials_exception
     except (JWTError, ValueError):
         raise credentials_exception
 

@@ -6,11 +6,18 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.audit_log import AuditLog
-from app.api.dependencies import get_current_user, has_cross_facility_access
+from app.api.dependencies import get_current_user
 from app.core.security import sanitize_csv_cell
 from app.models.user import User
 
 router = APIRouter()
+
+_AUDIT_FULL_VISIBILITY_ROLES = {"admin", "system_admin", "auditor"}
+
+
+def _can_view_all_audit_logs(current_user: User) -> bool:
+    role_name = current_user.role.name if current_user.role else ""
+    return role_name in _AUDIT_FULL_VISIBILITY_ROLES
 
 
 @router.get("/")
@@ -23,7 +30,7 @@ def list_audit_logs(
     current_user: User = Depends(get_current_user),
 ) -> List[Dict[str, Any]]:
     stmt = select(AuditLog)
-    if not has_cross_facility_access(current_user):
+    if not _can_view_all_audit_logs(current_user):
         stmt = stmt.where(AuditLog.user_id == current_user.id)
     if action:
         stmt = stmt.where(AuditLog.action == action)
@@ -55,7 +62,7 @@ def export_audit_logs_csv(
     current_user: User = Depends(get_current_user),
 ):
     stmt = select(AuditLog)
-    if not has_cross_facility_access(current_user):
+    if not _can_view_all_audit_logs(current_user):
         stmt = stmt.where(AuditLog.user_id == current_user.id)
     if action:
         stmt = stmt.where(AuditLog.action == action)

@@ -4,7 +4,13 @@ from sqlalchemy.orm import Session
 
 from app.database.session import get_db
 from app.services.data_quality_service import DataQualityService
-from app.api.dependencies import get_current_user, require_roles, check_facility_access
+from app.api.dependencies import (
+    get_current_user,
+    require_roles,
+    check_facility_access,
+    resolve_scoped_facility_id,
+)
+from app.models.data_quality import DataQualityIssue
 from app.models.user import User
 from app.schemas.data_quality import (
     DataQualityAssessmentResponse,
@@ -60,14 +66,11 @@ def list_data_quality_issues(
     current_user: User = Depends(get_current_user),
 ):
     """Returns paginated list of logged data quality issues, filterable by facility, import job, severity, and resolution status."""
-    if facility_id and not check_facility_access(current_user, facility_id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Access denied."
-        )
+    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
 
     service = DataQualityService(db)
     issues = service.get_quality_issues(
-        facility_id=facility_id,
+        facility_id=scoped_facility_id,
         import_id=import_id,
         severity=severity,
         is_resolved=is_resolved,
@@ -107,20 +110,27 @@ def resolve_quality_issue(
     issue_id: int,
     body: IssueResolutionRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(["admin", "pharmacy_manager", "data_analyst"])),
 ):
-    """Marks a specific data quality issue as resolved, with optional resolution notes."""
+    """Marks a specific data quality issue as resolved after verifying facility ownership."""
+    existing_issue = db.get(DataQualityIssue, issue_id)
+    if not existing_issue:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Issue #{issue_id} not found.",
+        )
+
+    if not check_facility_access(current_user, existing_issue.facility_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Access denied."
+        )
+
     service = DataQualityService(db)
     issue = service.resolve_issue(issue_id, notes=body.resolution_notes)
     if not issue:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Issue #{issue_id} not found.",
-        )
-
-    if not check_facility_access(current_user, issue.facility_id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Access denied."
         )
 
     return DataQualityIssueItem(

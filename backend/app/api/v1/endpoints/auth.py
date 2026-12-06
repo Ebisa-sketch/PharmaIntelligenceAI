@@ -19,8 +19,11 @@ from app.schemas.auth import (
 from app.core.security import (
     auth_rate_limiter,
     create_password_reset_token,
+    decode_jwt_token,
     get_password_hash,
+    is_user_session_invalidated,
     revoke_token,
+    revoke_user_sessions,
     validate_password_strength,
     verify_password_reset_token,
 )
@@ -138,12 +141,17 @@ def refresh_token(
     body: Optional[RefreshTokenRequest] = Body(default=None),
     db: Session = Depends(get_db),
 ):
-    """Issues a fresh access token from JSON payload or HttpOnly refresh cookie (FR-01.2)."""
-    candidate_token = (
-        body.token
-        if (body is not None and body.token)
-        else request.cookies.get(REFRESH_COOKIE_NAME)
-    )
+    """Issues a fresh rotated access + refresh token pair strictly from a refresh JWT."""
+    candidate_token: Optional[str] = None
+    if body is not None and body.token:
+        try:
+            decode_jwt_token(body.token, expected_type="refresh")
+            candidate_token = body.token
+        except Exception:
+            candidate_token = None
+    if not candidate_token:
+        candidate_token = request.cookies.get(REFRESH_COOKIE_NAME)
+
     if not candidate_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -156,6 +164,8 @@ def refresh_token(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token for refresh",
         )
+    # Single-use refresh rotation: revoke the consumed refresh JTI immediately
+    revoke_token(candidate_token)
     refreshed_user = service.user_repo.get(new_token.user_id)
     if refreshed_user:
         _set_refresh_cookie(response, service.create_refresh_token_for_user(refreshed_user))
@@ -194,10 +204,10 @@ def forgot_password(
     rate_key = f"reset:{get_client_ip(request) or 'local'}"
     _enforce_rate_limit(rate_key)
     auth_rate_limiter.record_failure(rate_key)
+    normalized_email = body.email.strip().lower()
     service = AuthService(db)
-    user = service.user_repo.get_by_email(body.email)
+    user = service.user_repo.get_by_email(normalized_email)
     if user and user.is_active:
-        # Generate time-limited signed token (for SMTP/admin dispatch integration)
         _ = create_password_reset_token(user.email)
         AuditService.log_action(
             db,
@@ -218,9 +228,10 @@ def forgot_password(
 def reset_password(
     body: PasswordResetConfirm,
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ):
-    """Validates signed recovery token and updates the user's password hash."""
+    """Validates signed recovery token, updates password hash, and revokes prior sessions."""
     rate_key = f"reset:{get_client_ip(request) or 'local'}"
     _enforce_rate_limit(rate_key)
     pw_error = validate_password_strength(body.new_password)
@@ -229,8 +240,12 @@ def reset_password(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=pw_error,
         )
+    try:
+        reset_payload = decode_jwt_token(body.token, expected_type="password_reset")
+    except Exception:
+        reset_payload = None
     email = verify_password_reset_token(body.token)
-    if not email:
+    if not email or not reset_payload:
         auth_rate_limiter.record_failure(rate_key)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -238,7 +253,7 @@ def reset_password(
         )
     service = AuthService(db)
     user = service.user_repo.get_by_email(email)
-    if not user or not user.is_active:
+    if not user or not user.is_active or is_user_session_invalidated(user.id, reset_payload.get("iat")):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or inactive account for password reset",
@@ -246,6 +261,8 @@ def reset_password(
     user.hashed_password = get_password_hash(body.new_password)
     db.commit()
     revoke_token(body.token)
+    revoke_user_sessions(user.id)
+    response.delete_cookie(key=REFRESH_COOKIE_NAME, path="/")
     auth_rate_limiter.reset(rate_key)
     AuditService.log_action(
         db,

@@ -9,7 +9,12 @@ from app.schemas.inventory import (
     TransactionCreate,
     TransactionResponse,
 )
-from app.api.dependencies import get_current_user, check_facility_access, resolve_scoped_facility_id
+from app.api.dependencies import (
+    get_current_user,
+    check_facility_access,
+    require_roles,
+    resolve_scoped_facility_id,
+)
 from app.models.user import User
 
 router = APIRouter()
@@ -33,7 +38,7 @@ def list_inventory(
 def record_transaction(
     tx_in: TransactionCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(["admin", "pharmacy_manager"])),
 ):
     if not check_facility_access(current_user, tx_in.facility_id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to specified facility")

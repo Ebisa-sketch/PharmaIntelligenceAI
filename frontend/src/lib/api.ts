@@ -83,7 +83,6 @@ async function tryRefreshAccessToken(): Promise<string | null> {
 
   refreshInFlight = (async () => {
     try {
-      const currentToken = getStoredToken();
       const resp = await fetch(`${API_BASE_URL}/auth/refresh`, {
         method: 'POST',
         credentials: 'include',
@@ -91,7 +90,6 @@ async function tryRefreshAccessToken(): Promise<string | null> {
           'Content-Type': 'application/json',
           Accept: 'application/json',
         },
-        body: currentToken ? JSON.stringify({ token: currentToken }) : undefined,
       });
       if (!resp.ok) {
         return null;

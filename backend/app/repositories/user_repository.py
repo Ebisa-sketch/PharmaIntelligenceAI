@@ -15,7 +15,8 @@ class UserRepository:
         return self.db.get(User, user_id)
 
     def get_by_email(self, email: str) -> Optional[User]:
-        stmt = select(User).where(User.email == email)
+        normalized = (email or "").strip().lower()
+        stmt = select(User).where(User.email == normalized)
         return self.db.scalars(stmt).first()
 
     def list(self, skip: int = 0, limit: int = 100) -> List[User]:
@@ -29,21 +30,19 @@ class UserRepository:
     def create(self, user_in: UserCreate) -> User:
         resolved_role_id = user_in.role_id
         if not resolved_role_id and user_in.role:
-            # Map role string (e.g. "pharmacist", "admin", "pharmacy_manager") to canonical role
             role_name_clean = user_in.role.lower().strip()
             if role_name_clean == "pharmacist":
                 role_name_clean = "pharmacy_manager"
             role_obj = self.get_role_by_name(role_name_clean)
-            if role_obj:
-                resolved_role_id = role_obj.id
+            if not role_obj:
+                raise ValueError(f"Unknown RBAC role '{user_in.role}'.")
+            resolved_role_id = role_obj.id
 
         if not resolved_role_id:
-            # Fallback to first available role
-            default_role = self.db.scalars(select(Role)).first()
-            resolved_role_id = default_role.id if default_role else 1
+            raise ValueError("A valid role_id or role name must be provided.")
 
         db_user = User(
-            email=user_in.email,
+            email=str(user_in.email).strip().lower(),
             hashed_password=get_password_hash(user_in.password),
             full_name=user_in.full_name,
             role_id=resolved_role_id,

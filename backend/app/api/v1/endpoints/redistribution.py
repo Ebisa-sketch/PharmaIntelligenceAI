@@ -12,10 +12,31 @@ from app.schemas.recommendation import (
     SimulationScenarioRequest,
     SimulationScenarioResponse,
 )
-from app.api.dependencies import get_client_ip, get_current_user, require_roles
+from app.api.dependencies import (
+    get_client_ip,
+    get_current_user,
+    has_cross_facility_access,
+    require_roles,
+    resolve_scoped_facility_id,
+)
+from app.models.recommendation import RedistributionRecommendation
 from app.models.user import User
 
 router = APIRouter()
+
+
+def _enforce_recommendation_facility_scope(
+    db: Session, current_user: User, recommendation_id: int
+) -> None:
+    """Verify facility-bound users can only inspect/act on transfers involving their own facility."""
+    if has_cross_facility_access(current_user):
+        return
+    rec = db.get(RedistributionRecommendation, recommendation_id)
+    if rec and current_user.facility_id not in (rec.source_facility_id, rec.target_facility_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: transfer recommendation belongs to external facilities.",
+        )
 
 
 @router.post("/optimize", response_model=List[RedistributionResponse], summary="Run MILP redistribution optimizer")
@@ -46,9 +67,10 @@ def list_recommendations(
     current_user: User = Depends(get_current_user),
 ):
     """Lists proposed lateral stock redistribution transfers with filtering."""
+    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
     service = RedistributionService(db)
     return service.get_recommendations(
-        facility_id=facility_id,
+        facility_id=scoped_facility_id,
         status=status,
         priority=priority,
         skip=skip,
@@ -63,6 +85,7 @@ def get_recommendation_detail(
     current_user: User = Depends(get_current_user),
 ):
     """Retrieves full recommendation details including mathematical constraints verification proof."""
+    _enforce_recommendation_facility_scope(db, current_user, recommendation_id)
     service = RedistributionService(db)
     return service.get_recommendation_detail(recommendation_id)
 
@@ -76,6 +99,7 @@ def approve_recommendation(
     current_user: User = Depends(require_roles(["admin", "pharmacy_manager"])),
 ):
     """Approves a lateral transfer proposal (with optional quantity adjustment), reserving stock at donor."""
+    _enforce_recommendation_facility_scope(db, current_user, recommendation_id)
     service = RedistributionService(db)
     rationale = update_in.rationale if update_in else None
     approved_qty = update_in.approved_quantity if update_in else None
@@ -97,6 +121,7 @@ def reject_recommendation(
     current_user: User = Depends(require_roles(["admin", "pharmacy_manager"])),
 ):
     """Rejects a lateral transfer proposal with mandatory clinical justification."""
+    _enforce_recommendation_facility_scope(db, current_user, recommendation_id)
     service = RedistributionService(db)
     reason = update_in.rationale or "Clinical rejection: Transfer not feasible."
     return service.reject_recommendation(
@@ -115,6 +140,7 @@ def execute_transfer(
     current_user: User = Depends(require_roles(["admin", "pharmacy_manager"])),
 ):
     """Executes inventory transfer: moves physical stock and records bin-card ledgers."""
+    _enforce_recommendation_facility_scope(db, current_user, recommendation_id)
     service = RedistributionService(db)
     return service.execute_transfer(
         recommendation_id=recommendation_id,
