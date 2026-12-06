@@ -49,3 +49,22 @@ def get_password_hash(password: str) -> str:
     pwd_bytes = password.encode("utf-8")[:72]
     salt = bcrypt.gensalt()
     return bcrypt.hashpw(pwd_bytes, salt).decode("utf-8")
+
+
+def create_password_reset_token(email: str, expires_minutes: int = 30) -> str:
+    """Generate a short-lived signed JWT token scoped strictly to password resets."""
+    expire = datetime.now(timezone.utc) + timedelta(minutes=expires_minutes)
+    to_encode = {"exp": expire, "sub": email.lower(), "type": "password_reset"}
+    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+def verify_password_reset_token(token: str) -> Optional[str]:
+    """Validate password reset JWT and return normalized email subject if valid."""
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        if payload.get("type") != "password_reset":
+            return None
+        subject = payload.get("sub")
+        return str(subject).lower() if subject else None
+    except Exception:
+        return None

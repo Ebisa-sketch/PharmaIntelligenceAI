@@ -6,8 +6,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.core.logging import setup_logging, logger
-from app.database.connection import engine, check_database_connection
+from app.database.connection import engine, SessionLocal, check_database_connection
 from app.database.base import Base
+from app.database.bootstrap import bootstrap_initial_data
 import app.models  # Ensures all ORM models are registered with Base metadata
 from app.api.v1.router import api_router
 
@@ -16,12 +17,21 @@ from app.api.v1.router import api_router
 async def lifespan(app: FastAPI):
     # Startup actions
     setup_logging()
+    settings.validate_production_security()
     logger.info("Initializing %s Backend Services...", settings.PROJECT_NAME)
     is_healthy, msg = check_database_connection()
     if is_healthy:
         try:
             Base.metadata.create_all(bind=engine)
             logger.info("Database schemas verified/created.")
+            if settings.AUTO_BOOTSTRAP_DB and settings.ENVIRONMENT.lower() != "testing":
+                db = SessionLocal()
+                try:
+                    summary = bootstrap_initial_data(db)
+                    if summary["users_created"] > 0 or summary["roles_created"] > 0:
+                        logger.info("Bootstrap initialization summary: %s", summary)
+                finally:
+                    db.close()
         except Exception as e:
             logger.warning("Database schema verification failed: %s", e)
     else:

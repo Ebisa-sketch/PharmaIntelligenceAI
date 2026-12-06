@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import {
   LayoutDashboard,
@@ -109,7 +109,8 @@ const QUICK_ALERTS = [
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { user, logout } = useAuth();
+  const router = useRouter();
+  const { user, isAuthenticated, isLoading: authLoading, logout } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -118,6 +119,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const notifRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!authLoading && !isAuthenticated) {
+      router.replace('/login');
+    }
+  }, [authLoading, isAuthenticated, router]);
+
+  useEffect(() => {
+    if (authLoading || !isAuthenticated) return;
     async function loadAlerts() {
       try {
         const notifs = await notificationsApi.list(undefined, 8);
@@ -128,7 +136,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       }
     }
     loadAlerts();
-  }, []);
+  }, [authLoading, isAuthenticated]);
 
   const handleAlertClick = async (alert: any) => {
     setNotificationsOpen(false);
@@ -172,6 +180,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const unreadCount = liveAlerts.filter((a) => !a.isRead).length;
   const currentSectionTitle =
     pathname.split('/')[1]?.replace(/-/g, ' ') || 'Executive Overview';
+
+  if (authLoading || !isAuthenticated) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-slate-100 text-slate-600 text-xs font-medium">
+        Verifying clinical session...
+      </div>
+    );
+  }
 
   return (
     <div className="h-screen w-screen overflow-hidden flex bg-slate-100/70 text-slate-900 font-sans">

@@ -1,19 +1,34 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Shield, ArrowLeft, Lock, CheckCircle2 } from 'lucide-react';
+import { authApi } from '@/lib/api';
 
 export default function ResetPasswordPage() {
+  const [token, setToken] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isSuccess, setIsSuccess] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const qToken = params.get('token');
+      if (qToken) setToken(qToken);
+    }
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+
+    if (!token.trim()) {
+      setError('A valid password reset token is required.');
+      return;
+    }
 
     if (password.length < 8) {
       setError('Password must be at least 8 characters long');
@@ -26,10 +41,14 @@ export default function ResetPasswordPage() {
     }
 
     setIsLoading(true);
-    setTimeout(() => {
-      setIsLoading(false);
+    try {
+      await authApi.confirmPasswordReset(token.trim(), password);
       setIsSuccess(true);
-    }, 600);
+    } catch (err: any) {
+      setError(err.message || 'Failed to update password. The reset token may be invalid or expired.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -73,6 +92,20 @@ export default function ResetPasswordPage() {
                 {error}
               </div>
             )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Recovery Token
+              </label>
+              <input
+                type="text"
+                required
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                placeholder="Paste recovery token from link"
+                className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800"
+              />
+            </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">

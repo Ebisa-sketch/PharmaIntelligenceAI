@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 1 day
 
+    # Initial Bootstrap Credentials (used only when users table is empty)
+    INITIAL_ADMIN_EMAIL: str = "admin@pharmaintelligence.et"
+    INITIAL_ADMIN_PASSWORD: str = "Admin123!Secure"
+    AUTO_BOOTSTRAP_DB: bool = True
+
     # Database Configuration
     POSTGRES_SERVER: str = "localhost"
     POSTGRES_PORT: int = 5432
@@ -50,6 +55,21 @@ class Settings(BaseSettings):
         case_sensitive=True,
         extra="ignore"
     )
+
+    def validate_production_security(self) -> None:
+        """Fail fast if production starts with insecure placeholder secrets."""
+        if self.ENVIRONMENT.lower() != "production":
+            return
+        insecure_keys = {
+            "default-insecure-secret-key-change-in-production-32-bytes",
+            "replace-with-generated-random-secret-before-production",
+        }
+        if self.SECRET_KEY in insecure_keys or len(self.SECRET_KEY.strip()) < 32:
+            raise RuntimeError(
+                "Production startup blocked: configure a strong SECRET_KEY (>= 32 chars) in environment variables."
+            )
+        if self.DEBUG:
+            raise RuntimeError("Production startup blocked: DEBUG must be False when ENVIRONMENT=production.")
 
 
 settings = Settings()

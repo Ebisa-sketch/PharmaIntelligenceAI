@@ -2,7 +2,13 @@
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { User, LoginResponse } from '@/types';
-import { authApi, getStoredToken, getStoredUser, removeStoredToken } from '@/lib/api';
+import {
+  authApi,
+  getStoredToken,
+  getStoredUser,
+  isOfflineDemoToken,
+  removeStoredToken,
+} from '@/lib/api';
 import { useRouter } from 'next/navigation';
 
 interface AuthContextType {
@@ -32,27 +38,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
 
   useEffect(() => {
-    // Check local storage for initial credentials
     const storedToken = getStoredToken();
     const storedUser = getStoredUser();
 
     if (storedToken && storedUser) {
+      // Never retain offline demo tokens in production builds
+      if (process.env.NEXT_PUBLIC_APP_ENV === 'production' && isOfflineDemoToken(storedToken)) {
+        removeStoredToken();
+        setIsLoading(false);
+        return;
+      }
       setToken(storedToken);
       setUser(storedUser);
       setIsLoading(false);
     } else {
-      // Default to demo admin user in development environment so user never gets locked out
-      const defaultUser: User = {
-        id: 1,
-        email: 'admin@pharmaintelligence.et',
-        full_name: 'National System Administrator',
-        role: 'admin',
-        facility_id: 1,
-        facility_name: 'Tikur Anbessa (Black Lion) Hospital',
-        is_active: true,
-      };
-      setUser(defaultUser);
-      setToken('dev-session-token');
+      removeStoredToken();
       setIsLoading(false);
     }
   }, []);

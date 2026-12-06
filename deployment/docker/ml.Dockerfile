@@ -6,16 +6,20 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     curl \
+    libpq-dev \
     libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY models/requirements.txt* ./
-RUN if [ -f requirements.txt ]; then pip install --no-cache-dir -r requirements.txt; \
-    else pip install --no-cache-dir numpy pandas scikit-learn lightgbm joblib torch; fi
+COPY backend/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
+COPY backend /app/backend
+COPY ml /app/ml
+COPY data /app/data
 COPY models /app/models
-COPY scripts/ml /app/scripts/ml
+COPY scripts /app/scripts
 
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/app:/app/backend \
+    PYTHONUNBUFFERED=1
 
 CMD ["python", "scripts/ml/evaluate_models.py"]

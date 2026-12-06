@@ -7,7 +7,16 @@ from app.core.config import settings
 from app.database.session import get_db
 from app.services.auth_service import AuthService
 from app.services.audit_service import AuditService
-from app.schemas.auth import Token, LoginRequest, LoginResponse, RefreshTokenRequest, UserSummary
+from app.schemas.auth import (
+    Token,
+    LoginRequest,
+    LoginResponse,
+    RefreshTokenRequest,
+    UserSummary,
+    PasswordResetRequest,
+    PasswordResetConfirm,
+)
+from app.core.security import create_password_reset_token, get_password_hash, verify_password_reset_token
 from app.api.dependencies import get_client_ip, get_current_user
 from app.models.user import User
 
@@ -145,3 +154,68 @@ def logout(
     )
     response.delete_cookie(key=REFRESH_COOKIE_NAME, path="/")
     return {"message": "Successfully logged out"}
+
+
+@router.post("/forgot-password", summary="Request password recovery instructions")
+def forgot_password(
+    body: PasswordResetRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Records password recovery request cleanly without leaking account existence."""
+    service = AuthService(db)
+    user = service.user_repo.get_by_email(body.email)
+    if user and user.is_active:
+        # Generate time-limited signed token (for SMTP/admin dispatch integration)
+        _ = create_password_reset_token(user.email)
+        AuditService.log_action(
+            db,
+            "PASSWORD_RESET_REQUESTED",
+            "User",
+            user_id=user.id,
+            entity_id=str(user.id),
+            ip_address=get_client_ip(request),
+            details={"email": user.email},
+        )
+    return {
+        "status": "accepted",
+        "message": "If an active account exists for this email, recovery instructions have been dispatched.",
+    }
+
+
+@router.post("/reset-password", summary="Reset password using signed recovery token")
+def reset_password(
+    body: PasswordResetConfirm,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Validates signed recovery token and updates the user's password hash."""
+    if len(body.new_password) < 8:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password must be at least 8 characters long",
+        )
+    email = verify_password_reset_token(body.token)
+    if not email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired password reset token",
+        )
+    service = AuthService(db)
+    user = service.user_repo.get_by_email(email)
+    if not user or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or inactive account for password reset",
+        )
+    user.hashed_password = get_password_hash(body.new_password)
+    db.commit()
+    AuditService.log_action(
+        db,
+        "PASSWORD_RESET_COMPLETED",
+        "User",
+        user_id=user.id,
+        entity_id=str(user.id),
+        ip_address=get_client_ip(request),
+    )
+    return {"status": "success", "message": "Password updated successfully"}

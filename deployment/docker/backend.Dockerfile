@@ -1,5 +1,5 @@
 # Multi-stage build for FastAPI Backend
-FROM python:3.11-slim as builder
+FROM python:3.11-slim AS builder
 
 WORKDIR /app
 
@@ -13,7 +13,7 @@ COPY backend/requirements.txt .
 RUN pip install --user --no-cache-dir -r requirements.txt
 
 # Final runtime image
-FROM python:3.11-slim as runner
+FROM python:3.11-slim AS runner
 
 WORKDIR /app
 
@@ -25,20 +25,29 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Create non-root user
 RUN addgroup --system appgroup && adduser --system --group appuser
 
-COPY --from=builder /root/.local /home/appuser/.local
-COPY backend /app/backend
+COPY --from=builder --chown=appuser:appgroup /root/.local /home/appuser/.local
+COPY --chown=appuser:appgroup backend /app/backend
+COPY --chown=appuser:appgroup ml /app/ml
+COPY --chown=appuser:appgroup data /app/data
+COPY --chown=appuser:appgroup models /app/models
+COPY --chown=appuser:appgroup scripts /app/scripts
+COPY --chown=appuser:appgroup deployment/docker/backend-entrypoint.sh /app/backend-entrypoint.sh
+
+RUN sed -i 's/\r$//' /app/backend-entrypoint.sh && chmod +x /app/backend-entrypoint.sh
+
 WORKDIR /app/backend
 
 ENV PATH=/home/appuser/.local/bin:$PATH \
-    PYTHONPATH=/app/backend:$PYTHONPATH \
+    PYTHONPATH=/app:/app/backend \
     PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    PORT=8000
 
 USER appuser
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -f http://localhost:${PORT:-8000}/health || exit 1
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+ENTRYPOINT ["/app/backend-entrypoint.sh"]

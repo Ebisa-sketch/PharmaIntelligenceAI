@@ -1,0 +1,36 @@
+services:
+  - type: pserv
+    name: pharmaintelligence-db
+    env: docker
+    plan: starter
+
+  - type: web
+    name: pharmaintelligence-backend
+    runtime: docker
+    dockerfilePath: ./deployment/docker/backend.Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "False"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: AUTO_BOOTSTRAP_DB
+        value: "True"
+      - key: DATABASE_URL
+        sync: false
+      - key: BACKEND_CORS_ORIGINS
+        sync: false
+
+  - type: web
+    name: pharmaintelligence-frontend
+    runtime: docker
+    dockerfilePath: ./deployment/docker/frontend.Dockerfile
+    dockerContext: .
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        sync: false
+      - key: NEXT_PUBLIC_APP_ENV
+        value: production

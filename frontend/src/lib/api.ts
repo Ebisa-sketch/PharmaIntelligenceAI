@@ -33,10 +33,15 @@ import {
 } from '@/types';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
+const IS_PRODUCTION = process.env.NEXT_PUBLIC_APP_ENV === 'production';
 
 // Token storage helpers
 const TOKEN_KEY = 'pharmaintelligence_token';
 const USER_KEY = 'pharmaintelligence_user';
+
+export function isOfflineDemoToken(token: string | null): boolean {
+  return token === 'mock-jwt-token-admin' || token === 'dev-session-token';
+}
 
 export function getStoredToken(): string | null {
   if (typeof window === 'undefined') return null;
@@ -142,6 +147,11 @@ async function apiRequest<T>(
     }
   }
 
+  if (response.status === 401 && isOfflineDemoToken(token)) {
+    removeStoredToken();
+    throw new Error('Offline demo token cannot authenticate against the live backend. Please sign in at /login.');
+  }
+
   if (!response.ok) {
     let errorMessage = `HTTP error ${response.status}`;
     try {
@@ -207,29 +217,34 @@ export const authApi = {
       setStoredUser(res.user);
       return res;
     } catch (err) {
-      // In development fallback if backend is not running
-      if (email === 'admin@pharmaintelligence.et' && password === 'Admin123!Secure') {
-        const mockUser: User = {
-          id: 1,
-          email: 'admin@pharmaintelligence.et',
-          full_name: 'National System Administrator',
-          role: 'admin',
-          facility_id: 1,
-          facility_name: 'Tikur Anbessa Specialized Hospital',
-          is_active: true,
-        };
-        const mockRes: LoginResponse = {
-          token: {
-            access_token: 'mock-jwt-token-admin',
-            refresh_token: 'mock-refresh-token',
-            token_type: 'Bearer',
-            expires_in: 3600,
-          },
-          user: mockUser,
-        };
-        setStoredToken(mockRes.token.access_token);
-        setStoredUser(mockRes.user);
-        return mockRes;
+      // In non-production builds, allow explicit offline demo login for UI/E2E evaluation
+      if (!IS_PRODUCTION && email === 'admin@pharmaintelligence.et' && password === 'Admin123!Secure') {
+        const isNetworkError =
+          err instanceof TypeError ||
+          (err instanceof Error && /fetch|network|failed to fetch/i.test(err.message));
+        if (isNetworkError) {
+          const mockUser: User = {
+            id: 1,
+            email: 'admin@pharmaintelligence.et',
+            full_name: 'National System Administrator',
+            role: 'admin',
+            facility_id: 1,
+            facility_name: 'Tikur Anbessa Specialized Hospital',
+            is_active: true,
+          };
+          const mockRes: LoginResponse = {
+            token: {
+              access_token: 'mock-jwt-token-admin',
+              refresh_token: 'mock-refresh-token',
+              token_type: 'Bearer',
+              expires_in: 3600,
+            },
+            user: mockUser,
+          };
+          setStoredToken(mockRes.token.access_token);
+          setStoredUser(mockRes.user);
+          return mockRes;
+        }
       }
       throw err;
     }
@@ -253,6 +268,20 @@ export const authApi = {
     } finally {
       removeStoredToken();
     }
+  },
+
+  async requestPasswordReset(email: string): Promise<{ status: string; message: string }> {
+    return await apiRequest<{ status: string; message: string }>('/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  async confirmPasswordReset(token: string, newPassword: string): Promise<{ status: string; message: string }> {
+    return await apiRequest<{ status: string; message: string }>('/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ token, new_password: newPassword }),
+    });
   },
 };
 
