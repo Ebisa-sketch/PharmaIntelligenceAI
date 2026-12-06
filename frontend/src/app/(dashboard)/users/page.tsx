@@ -53,7 +53,14 @@ export default function UsersPage() {
           usersApi.list(),
           facilitiesApi.list(),
         ]);
-        setUsers(usersData);
+        const facilityMap = new Map(facsData.map((f) => [f.id, f.name]));
+        const hydratedUsers = usersData.map((u) => ({
+          ...u,
+          role: u.role || 'user',
+          facility_name:
+            u.facility_name || (u.facility_id ? facilityMap.get(u.facility_id) || `Facility #${u.facility_id}` : 'National / Cross-Facility'),
+        }));
+        setUsers(hydratedUsers);
         setFacilities(facsData);
       } catch (err) {
         console.error('Failed to load users:', err);
@@ -117,11 +124,12 @@ export default function UsersPage() {
 
   const filteredUsers = users.filter((u) => {
     const q = searchQuery.toLowerCase();
+    const userRole = (u.role || 'user').toLowerCase();
     const matchesSearch =
-      u.full_name.toLowerCase().includes(q) ||
-      u.email.toLowerCase().includes(q) ||
+      (u.full_name || '').toLowerCase().includes(q) ||
+      (u.email || '').toLowerCase().includes(q) ||
       (u.facility_name && u.facility_name.toLowerCase().includes(q));
-    const matchesRole = selectedRole === 'All' || u.role.toLowerCase() === selectedRole.toLowerCase();
+    const matchesRole = selectedRole === 'All' || userRole === selectedRole.toLowerCase();
     const matchesFacility =
       selectedFacility === 'All' || String(u.facility_id) === selectedFacility;
     return matchesSearch && matchesRole && matchesFacility;
@@ -133,20 +141,26 @@ export default function UsersPage() {
     currentPage * itemsPerPage
   );
 
-  const getRoleBadge = (role: string) => {
-    switch (role.toLowerCase()) {
+  const getRoleBadge = (role?: string | null) => {
+    const normalized = (role || 'user').toLowerCase();
+    switch (normalized) {
       case 'admin':
+      case 'system_admin':
         return <Badge variant="danger">System Admin</Badge>;
+      case 'pharmacy_manager':
       case 'pharmacist':
         return <Badge variant="info">Hospital Pharmacist</Badge>;
+      case 'regional_manager':
+        return <Badge variant="info">Regional Manager</Badge>;
       case 'inventory_manager':
         return <Badge variant="warning">Inventory Manager</Badge>;
       case 'clinical_director':
         return <Badge variant="purple">Clinical Director</Badge>;
       case 'data_officer':
+      case 'data_analyst':
         return <Badge variant="default">Data Officer</Badge>;
       default:
-        return <Badge variant="default">{role}</Badge>;
+        return <Badge variant="default">{role || 'User'}</Badge>;
     }
   };
 
@@ -214,7 +228,7 @@ export default function UsersPage() {
             Clinical Directors &amp; Admins
           </div>
           <div className="text-2xl font-bold text-purple-600 mt-1">
-            {users.filter((u) => ['admin', 'clinical_director'].includes(u.role.toLowerCase())).length}
+            {users.filter((u) => ['admin', 'system_admin', 'clinical_director', 'pharmacy_manager'].includes((u.role || '').toLowerCase())).length}
           </div>
           <div className="text-[11px] text-purple-700 mt-0.5">Authorized for transfer approvals</div>
         </div>

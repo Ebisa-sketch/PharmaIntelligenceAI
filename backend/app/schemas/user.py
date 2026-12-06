@@ -1,6 +1,6 @@
 from datetime import datetime
-from typing import Optional
-from pydantic import BaseModel, ConfigDict, EmailStr
+from typing import Any, Optional
+from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
 
 
 class RoleResponse(BaseModel):
@@ -40,7 +40,16 @@ class UserUpdate(BaseModel):
 
 class UserResponse(UserBase):
     id: int
+    role: Optional[str] = None
+    facility_name: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def extract_role_name(cls, v: Any) -> Optional[str]:
+        if v is None or isinstance(v, str):
+            return v
+        return getattr(v, "name", str(v))

@@ -27,3 +27,7 @@ class User(Base, TimestampMixin):
     transactions: Mapped[List["InventoryTransaction"]] = relationship("InventoryTransaction", back_populates="created_by_user")
     audit_logs: Mapped[List["AuditLog"]] = relationship("AuditLog", back_populates="user")
     reviewed_recommendations: Mapped[List["RedistributionRecommendation"]] = relationship("RedistributionRecommendation", back_populates="reviewer")
+
+    @property
+    def facility_name(self) -> Optional[str]:
+        return self.facility.name if self.facility else None

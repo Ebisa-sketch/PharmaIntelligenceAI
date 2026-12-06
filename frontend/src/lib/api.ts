@@ -1445,10 +1445,32 @@ export const reportsApi = {
   },
 };
 
+function normalizeUser(raw: any): User {
+  const rawRole = raw?.role;
+  const roleName =
+    typeof rawRole === 'string' && rawRole.trim().length > 0
+      ? rawRole
+      : typeof rawRole?.name === 'string' && rawRole.name.trim().length > 0
+        ? rawRole.name
+        : raw?.role_id === 1
+          ? 'admin'
+          : raw?.role_id === 2
+            ? 'pharmacy_manager'
+            : raw?.role_id === 3
+              ? 'regional_manager'
+              : 'user';
+  return {
+    ...raw,
+    role: roleName,
+    facility_name: raw?.facility_name || raw?.facility?.name || null,
+  };
+}
+
 export const usersApi = {
   async list(skip = 0, limit = 50): Promise<User[]> {
     try {
-      return await apiRequest<User[]>(`/users/?skip=${skip}&limit=${limit}`);
+      const rows = await apiRequest<any[]>(`/users/?skip=${skip}&limit=${limit}`);
+      return rows.map(normalizeUser);
     } catch {
       return [
         {
@@ -1510,17 +1532,19 @@ export const usersApi = {
   },
 
   async create(user: Partial<User> & { password?: string }): Promise<User> {
-    return await apiRequest<User>('/users/', {
+    const created = await apiRequest<any>('/users/', {
       method: 'POST',
       body: JSON.stringify(user),
     });
+    return normalizeUser(created);
   },
 
   async update(id: number, user: Partial<User> & { password?: string; role_id?: number }): Promise<User> {
-    return await apiRequest<User>(`/users/${id}`, {
+    const updated = await apiRequest<any>(`/users/${id}`, {
       method: 'PUT',
       body: JSON.stringify(user),
     });
+    return normalizeUser(updated);
   },
 
   async delete(id: number): Promise<{ status: string; message: string }> {
