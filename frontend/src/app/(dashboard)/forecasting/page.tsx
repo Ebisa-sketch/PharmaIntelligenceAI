@@ -10,7 +10,7 @@ import {
   TrendingUp,
   Sliders,
   Calendar,
-  Sparkles,
+  Activity,
   Info,
   Layers,
   ArrowRight,
@@ -284,7 +284,7 @@ export default function DemandForecastingPage() {
       {/* XAI Explainability Card */}
       <div className="bg-slate-900 rounded-xl text-slate-100 p-6 space-y-3">
         <div className="flex items-center gap-2 text-blue-400 text-xs font-semibold uppercase tracking-wider">
-          <Sparkles className="w-4 h-4" />
+          <Activity className="w-4 h-4" />
           Explainable AI (XAI) Model Diagnostics
         </div>
         <div className="text-sm text-slate-300 leading-relaxed">

@@ -12,7 +12,7 @@ import {
   ArrowRight,
   TrendingDown,
   Layers,
-  Sparkles,
+  Activity,
   RefreshCw,
   Search,
 } from 'lucide-react';
@@ -248,7 +248,7 @@ export default function StockoutIntelligencePage() {
                       size="sm"
                       onClick={() => setSelectedXAIItem(item)}
                     >
-                      <Sparkles className="w-3.5 h-3.5 mr-1 text-blue-600" />
+                      <Activity className="w-3.5 h-3.5 mr-1 text-blue-600" />
                       View SHAP
                     </Button>
                   </td>

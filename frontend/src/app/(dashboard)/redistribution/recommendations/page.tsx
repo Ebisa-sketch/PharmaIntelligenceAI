@@ -9,14 +9,12 @@ import {
   Filter, 
   Search, 
   RefreshCw, 
-  Sparkles,
   Sliders,
   Cpu,
   CheckCircle2,
   X,
   ExternalLink,
   ShieldAlert,
-  HelpCircle,
   Truck
 } from 'lucide-react';
 import { redistributionApi, facilitiesApi } from '@/lib/api';
@@ -180,9 +178,9 @@ export default function RedistributionRecommendationsPage() {
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-5 bg-white rounded-xl border border-slate-200 shadow-xs">
-          <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
+          <div className="flex items-center justify-between text-slate-600 text-xs font-semibold uppercase">
             <span>High Priority Transfers</span>
-            <Sparkles className="w-4 h-4 text-rose-600" />
+            <ShieldAlert className="w-4 h-4 text-rose-600" />
           </div>
           <div className="text-2xl font-bold text-rose-600 mt-2">{highPriorityCount} Routes</div>
           <div className="text-xs text-rose-700 mt-1">Immediate shortage avoidance</div>
@@ -444,7 +442,7 @@ export default function RedistributionRecommendationsPage() {
                       onChange={(e) => setOptShortagePenalty(Number(e.target.value))}
                       className="w-full border border-slate-300 rounded p-1.5 text-xs font-mono"
                     />
-                    <span className="text-[9px] text-slate-400">Per unmet patient unit</span>
+                    <span className="text-[11px] text-slate-600">Per unmet patient unit</span>
                   </div>
                   <div>
                     <label className="text-[11px] text-slate-600 block mb-0.5">Waste Penalty</label>
@@ -454,7 +452,7 @@ export default function RedistributionRecommendationsPage() {
                       onChange={(e) => setOptWastePenalty(Number(e.target.value))}
                       className="w-full border border-slate-300 rounded p-1.5 text-xs font-mono"
                     />
-                    <span className="text-[9px] text-slate-400">Per expired unit</span>
+                    <span className="text-[11px] text-slate-600">Per expired unit</span>
                   </div>
                   <div>
                     <label className="text-[11px] text-slate-600 block mb-0.5">Transport Cost</label>
@@ -465,7 +463,7 @@ export default function RedistributionRecommendationsPage() {
                       onChange={(e) => setOptTransportCostKm(Number(e.target.value))}
                       className="w-full border border-slate-300 rounded p-1.5 text-xs font-mono"
                     />
-                    <span className="text-[9px] text-slate-400">ETB / km &bull; unit</span>
+                    <span className="text-[11px] text-slate-600">ETB / km &bull; unit</span>
                   </div>
                 </div>
               </div>

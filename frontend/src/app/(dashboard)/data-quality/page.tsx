@@ -16,7 +16,6 @@ import {
   Clock,
   Layers,
   ChevronRight,
-  Sparkles,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -133,7 +132,7 @@ export default function DataQualityPage() {
       <div className="bg-gradient-to-r from-blue-900 to-indigo-900 rounded-xl text-white p-6 shadow-md flex flex-col md:flex-row items-center justify-between gap-6">
         <div className="space-y-2">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-blue-200 text-xs font-semibold">
-            <Sparkles className="w-3.5 h-3.5" />
+            <ShieldCheck className="w-3.5 h-3.5" />
             AI Training &amp; Inference Readiness Score
           </div>
           <h2 className="text-3xl font-extrabold tracking-tight">

@@ -3,7 +3,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Card } from '@/components/ui/Card';
-import { Button } from '@/components/ui/Button';
 import DemoAlert from '@/components/ui/DemoAlert';
 import {
   reportsApi,
@@ -31,10 +30,14 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  Cpu,
   Download,
+  FileCheck2,
   RefreshCw,
   ShieldCheck,
+  TrendingUp,
   Truck,
+  UploadCloud,
 } from 'lucide-react';
 import {
   Area,
@@ -177,13 +180,14 @@ export default function DashboardOverviewPage() {
       URL.revokeObjectURL(url);
       setStatusNotice('Executive PDF dossier downloaded successfully.');
     } catch {
-      setStatusNotice('Live backend PDF export is unavailable offline; use Reports Center for offline CSV/Print.');
+      setStatusNotice(
+        'Live backend PDF export is unavailable offline; use Reports & Analytics for offline CSV/Print.'
+      );
     } finally {
       setIsExportingPdf(false);
     }
   };
 
-  // Regional / facility health distribution derived cleanly from loaded facilities & scoped report
   const chartFacilityStock = useMemo(() => {
     if (selectedFacilityId !== 'all' && facilityReport) {
       const total = Math.max(1, facilityReport.total_tracked_medicines || 10);
@@ -326,86 +330,94 @@ export default function DashboardOverviewPage() {
 
   return (
     <div className="space-y-6">
-      <DemoAlert
-        title="Decision-Support & Illustrative Telemetry Scope"
-        description="Facility indicators, probabilistic demand intervals, and MILP redistribution proposals support authorized pharmacists. No automated transfers execute without clinical approval."
-      />
-
-      {/* Executive Header & Functional Action Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-slate-200 pb-5">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+      {/* Executive Dark Command Hero */}
+      <section className="rounded-2xl bg-gradient-to-br from-[#09132a] via-[#0f1f42] to-[#132a54] border border-slate-800 p-6 sm:p-7 text-white shadow-lg">
+        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-6">
+          <div className="space-y-2 max-w-2xl">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[11px] font-semibold tracking-wide">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                Live Clinical Decision Support
+              </span>
+              {lastSyncedAt && (
+                <span className="text-[11px] font-mono text-slate-300 bg-white/10 border border-white/15 px-2.5 py-1 rounded-full">
+                  Synced {lastSyncedAt}
+                </span>
+              )}
+            </div>
+            <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-white">
               Executive Supply Chain Overview
             </h1>
-            {lastSyncedAt && (
-              <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">
-                Synced {lastSyncedAt}
-              </span>
-            )}
+            <p className="text-sm text-slate-300 leading-relaxed">
+              Monitor national and facility-level medicine availability, FEFO shelf-life exposure,
+              and MILP lateral redistribution readiness with full pharmacist sign-off.
+            </p>
           </div>
-          <p className="text-sm text-slate-600 mt-1">
-            Multi-facility stockout surveillance, FEFO shelf-life protection, and regional transfer readiness.
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-2 bg-white border border-slate-300 rounded-lg px-3 py-1.5 shadow-2xs">
-            <Building2 className="w-4 h-4 text-slate-500 shrink-0" />
-            <select
-              aria-label="Filter dashboard by facility"
-              value={selectedFacilityId}
-              onChange={(e) =>
-                setSelectedFacilityId(e.target.value === 'all' ? 'all' : Number(e.target.value))
-              }
-              className="text-xs bg-transparent border-none text-slate-800 font-semibold focus:outline-none cursor-pointer"
-            >
-              <option value="all">National Network (All Facilities)</option>
-              {facilities.map((fac) => (
-                <option key={fac.id} value={fac.id}>
-                  {fac.name}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-2 bg-slate-900/80 border border-slate-700 rounded-xl px-3 py-2">
+              <Building2 className="w-4 h-4 text-sky-300 shrink-0" />
+              <select
+                aria-label="Filter dashboard by facility"
+                value={selectedFacilityId}
+                onChange={(e) =>
+                  setSelectedFacilityId(e.target.value === 'all' ? 'all' : Number(e.target.value))
+                }
+                className="text-xs bg-transparent border-none text-white font-semibold focus:outline-none cursor-pointer"
+              >
+                <option value="all" className="text-slate-900 bg-white">
+                  National Network (All Facilities)
                 </option>
-              ))}
-            </select>
-          </div>
+                {facilities.map((fac) => (
+                  <option key={fac.id} value={fac.id} className="text-slate-900 bg-white">
+                    {fac.name}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={loadDashboardData}
-            disabled={isRefreshing}
-            title="Reload dashboard telemetry"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 mr-1.5 ${
-                isRefreshing ? 'animate-spin text-blue-600' : 'text-slate-500'
-              }`}
-            />
-            {isRefreshing ? 'Syncing...' : 'Refresh'}
-          </Button>
+            <button
+              type="button"
+              onClick={loadDashboardData}
+              disabled={isRefreshing}
+              title="Reload dashboard telemetry"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-semibold text-white transition disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-sky-300' : ''}`}
+              />
+              {isRefreshing ? 'Syncing...' : 'Refresh'}
+            </button>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleExportPdf}
-            disabled={isExportingPdf}
-            title="Download executive PDF dossier"
-          >
-            <Download className="w-3.5 h-3.5 mr-1.5 text-slate-600" />
-            {isExportingPdf ? 'Exporting...' : 'Export PDF'}
-          </Button>
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              disabled={isExportingPdf}
+              title="Download executive PDF dossier"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-semibold text-white transition disabled:opacity-60"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {isExportingPdf ? 'Exporting...' : 'Export PDF'}
+            </button>
 
-          <Link href="/redistribution">
-            <Button variant="primary" size="sm">
-              <Truck className="w-3.5 h-3.5 mr-1.5" />
+            <Link
+              href="/redistribution"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-400 text-white text-xs font-semibold shadow-md shadow-blue-950/50 transition"
+            >
+              <Truck className="w-3.5 h-3.5" />
               Run MILP Optimizer
-            </Button>
-          </Link>
+            </Link>
+          </div>
         </div>
-      </div>
+      </section>
+
+      <DemoAlert
+        title="Decision-Support & Governance Boundary"
+        description="Metrics combine facility telemetry with calibrated ensemble estimates. Physical stock transfers remain consultative until reviewed and approved by an authorized pharmacist."
+      />
 
       {statusNotice && (
-        <div className="flex items-center justify-between px-4 py-2.5 rounded-lg border border-blue-200 bg-blue-50 text-xs text-blue-900">
+        <div className="flex items-center justify-between px-4 py-3 rounded-xl border border-blue-200 bg-blue-50 text-xs font-medium text-blue-900 shadow-2xs">
           <span>{statusNotice}</span>
           <button
             type="button"
@@ -417,23 +429,25 @@ export default function DashboardOverviewPage() {
         </div>
       )}
 
-      {/* 4 Clean Executive KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* 4 High-Contrast KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <Link
           href="/facilities"
-          className="group p-5 bg-white rounded-xl border border-slate-200 border-t-4 border-t-blue-600 shadow-2xs hover:shadow-md hover:border-slate-300 transition-all flex flex-col justify-between"
+          className="group p-5 bg-white rounded-2xl border border-slate-200 border-t-4 border-t-blue-600 shadow-xs hover:shadow-md hover:-translate-y-0.5 hover:border-blue-300 transition-all flex flex-col justify-between"
         >
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                 Facility Scope
               </span>
-              <Building2 className="w-4 h-4 text-blue-600" />
+              <span className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center">
+                <Building2 className="w-4 h-4" />
+              </span>
             </div>
-            <div className="text-3xl font-bold font-mono tabular-nums text-slate-900 mt-2">
+            <div className="text-3xl font-bold font-mono tabular-nums text-slate-900 mt-2.5">
               {isLoading ? '—' : displayedFacilityCount}
             </div>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-xs text-slate-600 mt-1">
               {selectedFacilityId === 'all'
                 ? 'Active hospitals & regional hubs'
                 : facilityReport?.region || 'Selected facility view'}
@@ -441,81 +455,156 @@ export default function DashboardOverviewPage() {
           </div>
           <div className="pt-3 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-blue-700">
             <span>Inspect network</span>
-            <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+            <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
           </div>
         </Link>
 
         <Link
           href="/stockout-intelligence"
-          className="group p-5 bg-white rounded-xl border border-slate-200 border-t-4 border-t-rose-600 shadow-2xs hover:shadow-md hover:border-slate-300 transition-all flex flex-col justify-between"
+          className="group p-5 bg-white rounded-2xl border border-slate-200 border-t-4 border-t-rose-600 shadow-xs hover:shadow-md hover:-translate-y-0.5 hover:border-rose-300 transition-all flex flex-col justify-between"
         >
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                 Stockout Risk Queue
               </span>
-              <AlertTriangle className="w-4 h-4 text-rose-600" />
+              <span className="w-8 h-8 rounded-lg bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center">
+                <AlertTriangle className="w-4 h-4" />
+              </span>
             </div>
-            <div className="text-3xl font-bold font-mono tabular-nums text-rose-600 mt-2">
+            <div className="text-3xl font-bold font-mono tabular-nums text-rose-600 mt-2.5">
               {isLoading ? '—' : displayedStockoutCount}
             </div>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-xs text-slate-600 mt-1">
               SKUs below safety buffer or lead time
             </p>
           </div>
           <div className="pt-3 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-rose-700">
             <span>Review shortage risks</span>
-            <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+            <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
           </div>
         </Link>
 
         <Link
           href="/expiry-prevention"
-          className="group p-5 bg-white rounded-xl border border-slate-200 border-t-4 border-t-amber-500 shadow-2xs hover:shadow-md hover:border-slate-300 transition-all flex flex-col justify-between"
+          className="group p-5 bg-white rounded-2xl border border-slate-200 border-t-4 border-t-amber-500 shadow-xs hover:shadow-md hover:-translate-y-0.5 hover:border-amber-300 transition-all flex flex-col justify-between"
         >
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                 FEFO Batch Exposure
               </span>
-              <Clock className="w-4 h-4 text-amber-600" />
+              <span className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center">
+                <Clock className="w-4 h-4" />
+              </span>
             </div>
-            <div className="text-3xl font-bold font-mono tabular-nums text-amber-600 mt-2">
+            <div className="text-3xl font-bold font-mono tabular-nums text-amber-600 mt-2.5">
               {isLoading ? '—' : displayedBatchesCount}
             </div>
-            <p className="text-xs text-slate-500 mt-1">
-              ETB {(totalFinancialAtRisk > 0 ? totalFinancialAtRisk : 17380).toLocaleString()} under
-              FEFO watch ({pendingTransfersCount} pending transfers)
+            <p className="text-xs text-slate-600 mt-1">
+              ETB {(totalFinancialAtRisk > 0 ? totalFinancialAtRisk : 17380).toLocaleString()} FEFO
+              exposure
             </p>
           </div>
           <div className="pt-3 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-amber-700">
             <span>Triage expiring lots</span>
-            <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+            <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
           </div>
         </Link>
 
         <Link
           href="/data-quality"
-          className="group p-5 bg-white rounded-xl border border-slate-200 border-t-4 border-t-emerald-600 shadow-2xs hover:shadow-md hover:border-slate-300 transition-all flex flex-col justify-between"
+          className="group p-5 bg-white rounded-2xl border border-slate-200 border-t-4 border-t-emerald-600 shadow-xs hover:shadow-md hover:-translate-y-0.5 hover:border-emerald-300 transition-all flex flex-col justify-between"
         >
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                 Composite DQI Score
               </span>
-              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center">
+                <CheckCircle2 className="w-4 h-4" />
+              </span>
             </div>
-            <div className="text-3xl font-bold font-mono tabular-nums text-emerald-600 mt-2">
+            <div className="text-3xl font-bold font-mono tabular-nums text-emerald-600 mt-2.5">
               {isLoading ? '—' : `${(summary?.average_dqi_score ?? 93.6).toFixed(1)}%`}
             </div>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-xs text-slate-600 mt-1">
               5-dimensional ledger reconciliation integrity
             </p>
           </div>
           <div className="pt-3 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-emerald-700">
             <span>Inspect data quality</span>
-            <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
+            <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
           </div>
+        </Link>
+      </div>
+
+      {/* Quick Clinical Workflow Shortcuts */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <Link
+          href="/inventory/import"
+          className="group flex items-center justify-between p-4 rounded-xl bg-white border border-slate-200 shadow-2xs hover:border-blue-300 hover:bg-blue-50/30 transition-all"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-9 h-9 rounded-lg bg-slate-100 group-hover:bg-blue-100 text-slate-700 group-hover:text-blue-700 flex items-center justify-center transition-colors shrink-0">
+              <UploadCloud className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900 truncate">Import Stock Ledger</div>
+              <div className="text-[11px] text-slate-600 truncate">CSV, TSV &amp; SHA-256 check</div>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600 shrink-0" />
+        </Link>
+
+        <Link
+          href="/forecasting"
+          className="group flex items-center justify-between p-4 rounded-xl bg-white border border-slate-200 shadow-2xs hover:border-blue-300 hover:bg-blue-50/30 transition-all"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-9 h-9 rounded-lg bg-slate-100 group-hover:bg-blue-100 text-slate-700 group-hover:text-blue-700 flex items-center justify-center transition-colors shrink-0">
+              <TrendingUp className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900 truncate">Demand Forecasting</div>
+              <div className="text-[11px] text-slate-600 truncate">Syntetos-Boylan &amp; intervals</div>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600 shrink-0" />
+        </Link>
+
+        <Link
+          href="/redistribution/approvals"
+          className="group flex items-center justify-between p-4 rounded-xl bg-white border border-slate-200 shadow-2xs hover:border-amber-300 hover:bg-amber-50/30 transition-all"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-9 h-9 rounded-lg bg-amber-50 group-hover:bg-amber-100 text-amber-700 flex items-center justify-center transition-colors shrink-0">
+              <FileCheck2 className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900 truncate">
+                Transfer Approvals ({pendingTransfersCount})
+              </div>
+              <div className="text-[11px] text-slate-600 truncate">Pharmacist sign-off &amp; qty edit</div>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-amber-700 shrink-0" />
+        </Link>
+
+        <Link
+          href="/ai-laboratory"
+          className="group flex items-center justify-between p-4 rounded-xl bg-white border border-slate-200 shadow-2xs hover:border-indigo-300 hover:bg-indigo-50/30 transition-all"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-9 h-9 rounded-lg bg-slate-100 group-hover:bg-indigo-100 text-slate-700 group-hover:text-indigo-700 flex items-center justify-center transition-colors shrink-0">
+              <Cpu className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900 truncate">AI Model Laboratory</div>
+              <div className="text-[11px] text-slate-600 truncate">Rolling-origin CV &amp; benchmarks</div>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-indigo-700 shrink-0" />
         </Link>
       </div>
 
@@ -526,7 +615,7 @@ export default function DashboardOverviewPage() {
           subtitle="HistGradientBoosting + Croston-SBA forecast with P90 upper safety band"
           action={
             <div
-              className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg"
+              className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200"
               role="group"
               aria-label="Forecast horizon"
             >
@@ -535,7 +624,7 @@ export default function DashboardOverviewPage() {
                   key={h}
                   type="button"
                   onClick={() => setHorizonFilter(h)}
-                  className={`px-2.5 py-1 rounded-md font-mono font-semibold text-[11px] transition ${
+                  className={`px-2.5 py-1 rounded-md font-mono font-semibold text-xs transition ${
                     horizonFilter === h
                       ? 'bg-white text-blue-700 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -557,12 +646,12 @@ export default function DashboardOverviewPage() {
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                   <XAxis
                     dataKey="month"
-                    stroke="#475569"
+                    stroke="#334155"
                     fontSize={11}
                     tickLine={false}
                     axisLine={{ stroke: '#cbd5e1' }}
                   />
-                  <YAxis stroke="#475569" fontSize={11} tickLine={false} axisLine={false} />
+                  <YAxis stroke="#334155" fontSize={11} tickLine={false} axisLine={false} />
                   <RechartsTooltip
                     contentStyle={{
                       backgroundColor: '#0f172a',
@@ -606,7 +695,7 @@ export default function DashboardOverviewPage() {
                 </ComposedChart>
               </ResponsiveContainer>
             </div>
-            <div className="flex items-center justify-between text-xs text-slate-500 pt-2 border-t border-slate-100">
+            <div className="flex items-center justify-between text-xs text-slate-600 pt-2 border-t border-slate-100">
               <span>90% confidence envelope applied for safety-stock planning</span>
               <Link
                 href="/forecasting"
@@ -627,7 +716,7 @@ export default function DashboardOverviewPage() {
               value={regionFilter}
               disabled={selectedFacilityId !== 'all'}
               onChange={(e) => setRegionFilter(e.target.value)}
-              className="text-xs bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1 text-slate-800 font-medium focus:outline-none disabled:opacity-50"
+              className="text-xs bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
             >
               <option value="all">All Regions</option>
               {availableRegions.map((reg) => (
@@ -648,12 +737,12 @@ export default function DashboardOverviewPage() {
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                   <XAxis
                     dataKey="name"
-                    stroke="#475569"
+                    stroke="#334155"
                     fontSize={11}
                     tickLine={false}
                     axisLine={{ stroke: '#cbd5e1' }}
                   />
-                  <YAxis stroke="#475569" fontSize={11} tickLine={false} axisLine={false} />
+                  <YAxis stroke="#334155" fontSize={11} tickLine={false} axisLine={false} />
                   <RechartsTooltip
                     contentStyle={{
                       backgroundColor: '#0f172a',
@@ -677,7 +766,7 @@ export default function DashboardOverviewPage() {
                 </BarChart>
               </ResponsiveContainer>
             </div>
-            <div className="flex items-center justify-between text-xs text-slate-500 pt-2 border-t border-slate-100">
+            <div className="flex items-center justify-between text-xs text-slate-600 pt-2 border-t border-slate-100">
               <span>Deficit items feed directly into lateral redistribution ranking</span>
               <Link
                 href="/inventory"
@@ -690,7 +779,7 @@ export default function DashboardOverviewPage() {
         </Card>
       </div>
 
-      {/* Priority Alerts & Recent Activity */}
+      {/* Priority Alerts & Immutable Audit Feed */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         <div className="xl:col-span-2">
           <Card
@@ -703,10 +792,10 @@ export default function DashboardOverviewPage() {
                     key={cat}
                     type="button"
                     onClick={() => setAlertCategoryFilter(cat)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-semibold capitalize transition ${
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold capitalize transition ${
                       alertCategoryFilter === cat
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
+                        ? 'bg-slate-900 text-white shadow-2xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200 hover:text-slate-900'
                     }`}
                   >
                     {cat} ({alertCounts[cat]})
@@ -736,18 +825,18 @@ export default function DashboardOverviewPage() {
                 filteredAlerts.slice(0, 5).map((alert) => (
                   <div
                     key={alert.id}
-                    className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition ${
+                    className={`p-4 rounded-xl border border-l-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition ${
                       alert.severity === 'critical'
-                        ? 'bg-rose-50/40 border-rose-200'
+                        ? 'bg-rose-50/40 border-rose-200 border-l-rose-600'
                         : alert.severity === 'high'
-                        ? 'bg-amber-50/40 border-amber-200'
-                        : 'bg-slate-50 border-slate-200'
+                        ? 'bg-amber-50/40 border-amber-200 border-l-amber-500'
+                        : 'bg-slate-50 border-slate-200 border-l-blue-600'
                     }`}
                   >
                     <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider ${
                             alert.severity === 'critical'
                               ? 'bg-rose-100 text-rose-800'
                               : alert.severity === 'high'
@@ -760,14 +849,14 @@ export default function DashboardOverviewPage() {
                         <span className="text-sm font-bold text-slate-900 truncate">
                           {alert.medicine}
                         </span>
-                        <span className="text-xs text-slate-500">{alert.facility}</span>
+                        <span className="text-xs text-slate-600">{alert.facility}</span>
                       </div>
-                      <div className="text-xs font-mono text-slate-600">{alert.metric}</div>
+                      <div className="text-xs font-mono text-slate-700">{alert.metric}</div>
                     </div>
 
                     <Link
                       href={alert.actionUrl as any}
-                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-800 hover:border-blue-400 hover:text-blue-700 text-xs font-semibold shadow-2xs transition"
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-800 hover:border-blue-500 hover:text-blue-700 text-xs font-semibold shadow-2xs transition"
                     >
                       <span>{alert.actionText}</span>
                       <ChevronRight className="w-3.5 h-3.5" />
@@ -805,7 +894,7 @@ export default function DashboardOverviewPage() {
         >
           <div className="space-y-3.5">
             {recentActivities.length === 0 ? (
-              <p className="text-xs text-slate-500 py-6 text-center">
+              <p className="text-xs text-slate-600 py-6 text-center">
                 No recent audit events recorded.
               </p>
             ) : (
@@ -827,10 +916,10 @@ export default function DashboardOverviewPage() {
                     <div
                       className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
                         isTransfer
-                          ? 'bg-blue-50 text-blue-700 border border-blue-200/80'
+                          ? 'bg-blue-50 text-blue-700 border border-blue-200'
                           : isQuality
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
-                          : 'bg-slate-100 text-slate-700 border border-slate-200/80'
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-slate-100 text-slate-700 border border-slate-200'
                       }`}
                     >
                       {isTransfer ? (
@@ -847,7 +936,7 @@ export default function DashboardOverviewPage() {
                         <span className="font-semibold text-slate-900 truncate">
                           {log.action?.replace(/_/g, ' ')}
                         </span>
-                        <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                        <span className="text-[11px] font-mono text-slate-500 shrink-0">
                           {timeDisplay}
                         </span>
                       </div>
@@ -856,7 +945,7 @@ export default function DashboardOverviewPage() {
                           ? JSON.stringify(log.details).replace(/[{"}]/g, ' ').slice(0, 52)
                           : String(log.details || 'Verification event recorded')}
                       </div>
-                      <div className="text-[11px] text-slate-400 mt-0.5">
+                      <div className="text-[11px] text-slate-500 mt-0.5">
                         {log.user_email || 'System Process'}
                       </div>
                     </div>
@@ -869,7 +958,7 @@ export default function DashboardOverviewPage() {
           <div className="pt-4 mt-4 border-t border-slate-100 text-center">
             <Link
               href="/audit-logs"
-              className="text-xs text-slate-600 hover:text-slate-900 font-semibold inline-flex items-center gap-1"
+              className="text-xs text-slate-700 hover:text-slate-950 font-semibold inline-flex items-center gap-1"
             >
               Open full audit trail <ChevronRight className="w-3.5 h-3.5" />
             </Link>

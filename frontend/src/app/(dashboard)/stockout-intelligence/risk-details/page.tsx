@@ -6,7 +6,6 @@ import {
   ShieldAlert, 
   TrendingDown, 
   Clock, 
-  HelpCircle, 
   Activity, 
   RefreshCw,
   Search,

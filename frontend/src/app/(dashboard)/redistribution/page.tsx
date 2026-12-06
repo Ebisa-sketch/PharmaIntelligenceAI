@@ -17,7 +17,6 @@ import {
   Play,
   Layers,
   AlertCircle,
-  Sparkles,
 } from 'lucide-react';
 
 export default function RedistributionPage() {
@@ -348,7 +347,7 @@ export default function RedistributionPage() {
               isLoading={isSimulating}
               onClick={handleRunSimulation}
             >
-              <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+              <Play className="w-3.5 h-3.5 mr-1.5" />
               Run Scenario
             </Button>
           </div>

@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { DemoAlert } from '@/components/ui/DemoAlert';
 import { experimentsApi } from '@/lib/api';
-import { Cpu, ArrowLeft, CheckCircle2, ShieldAlert, Sparkles, Layers, RefreshCw } from 'lucide-react';
+import { Cpu, ArrowLeft, CheckCircle2, ShieldAlert, Layers, RefreshCw } from 'lucide-react';
 
 const FALLBACK_REGISTRY = [
   {

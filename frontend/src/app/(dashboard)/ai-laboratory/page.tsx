@@ -9,7 +9,6 @@ import { experimentsApi } from '@/lib/api';
 import { ExperimentRun } from '@/types';
 import {
   Cpu,
-  Sparkles,
   FlaskConical,
   Play,
   Layers,

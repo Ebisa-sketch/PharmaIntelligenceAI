@@ -174,7 +174,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     pathname.split('/')[1]?.replace(/-/g, ' ') || 'Executive Overview';
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex bg-slate-50 text-slate-900 font-sans">
+    <div className="h-screen w-screen overflow-hidden flex bg-slate-100/70 text-slate-900 font-sans">
       {/* Mobile Backdrop */}
       {mobileMenuOpen && (
         <div
@@ -185,19 +185,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       {/* Executive Clinical Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 h-screen bg-[#081020] text-slate-100 flex flex-col border-r border-slate-800/80 transition-all duration-200 lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 h-screen bg-[#091224] text-slate-100 flex flex-col border-r border-slate-800/90 shadow-xl transition-all duration-200 lg:translate-x-0 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-        } lg:static lg:h-screen lg:shrink-0 ${desktopCollapsed ? 'lg:w-[76px]' : 'lg:w-[264px]'} w-[264px]`}
+        } lg:static lg:h-screen lg:shrink-0 ${
+          desktopCollapsed ? 'lg:w-[78px]' : 'lg:w-[272px]'
+        } w-[272px]`}
       >
         {/* Brand Header */}
-        <div className="h-16 flex items-center justify-between px-4 border-b border-slate-800/80 bg-[#050b18]">
+        <div className="h-16 shrink-0 flex items-center justify-between px-4 border-b border-slate-800/90 bg-[#050b16]">
           <Link
             href="/dashboard"
             className={`flex items-center gap-3 overflow-hidden ${
               desktopCollapsed ? 'mx-auto' : ''
             }`}
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 via-sky-600 to-emerald-600 flex items-center justify-center text-white shadow-md shadow-blue-900/40 shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 via-sky-500 to-emerald-500 flex items-center justify-center text-white shadow-md shadow-blue-950/50 shrink-0 ring-1 ring-white/20">
               <Activity className="w-4 h-4" strokeWidth={2.4} />
             </div>
             {!desktopCollapsed && (
@@ -205,7 +207,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 <span className="font-bold text-[15px] tracking-tight text-white block truncate leading-tight">
                   PharmaIntelligence
                 </span>
-                <span className="text-[10px] block text-slate-400 font-semibold tracking-[0.08em] uppercase truncate mt-0.5">
+                <span className="text-[10px] block text-sky-300/90 font-semibold tracking-[0.09em] uppercase truncate mt-0.5">
                   Ethiopian Health DSS
                 </span>
               </div>
@@ -213,22 +215,22 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </Link>
           <button
             onClick={() => setMobileMenuOpen(false)}
-            className="text-slate-400 hover:text-white lg:hidden p-1 rounded-md hover:bg-slate-800"
+            className="text-slate-300 hover:text-white lg:hidden p-1.5 rounded-lg hover:bg-slate-800 transition-colors"
             aria-label="Close Sidebar"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Navigation Links */}
-        <nav className="flex-1 px-3 py-5 space-y-6 overflow-y-auto">
+        {/* Navigation Sections */}
+        <nav className="sidebar-scroll flex-1 px-3 py-5 space-y-6 overflow-y-auto">
           {navSections.map((section) => {
             const visibleItems = section.items.filter(canViewItem);
             if (visibleItems.length === 0) return null;
             return (
-              <div key={section.title} className="space-y-1">
+              <div key={section.title} className="space-y-1.5">
                 {!desktopCollapsed && (
-                  <div className="px-3 text-[10px] font-bold text-slate-400/90 uppercase tracking-[0.09em] mb-2 truncate">
+                  <div className="px-3 text-[11px] font-bold text-slate-400 uppercase tracking-[0.08em] mb-2 truncate">
                     {section.title}
                   </div>
                 )}
@@ -242,28 +244,39 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                       onClick={() => setMobileMenuOpen(false)}
                       title={desktopCollapsed ? item.name : undefined}
                       className={`group relative flex items-center ${
-                        desktopCollapsed ? 'justify-center px-2' : 'px-3'
-                      } py-2.5 text-[13px] font-medium rounded-lg transition-all ${
+                        desktopCollapsed ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5'
+                      } text-[13px] font-medium rounded-xl border transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-sky-400/60 ${
                         active
-                          ? 'bg-blue-600/20 text-white font-semibold border border-blue-500/30 shadow-xs'
-                          : 'text-slate-300 border border-transparent hover:bg-slate-800/70 hover:text-white'
+                          ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-semibold border-blue-400/50 shadow-md shadow-blue-950/60'
+                          : 'text-slate-200 border-transparent hover:bg-slate-800/95 hover:text-white hover:border-slate-600/80 hover:shadow-sm'
                       }`}
                     >
-                      {active && !desktopCollapsed && (
+                      {/* Distinct left rail indicator (bright on active, sky accent on hover) */}
+                      {!desktopCollapsed && (
                         <span
                           aria-hidden="true"
-                          className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-blue-400"
-                        />
-                      )}
-                      <div className="flex items-center gap-3 min-w-0">
-                        <Icon
-                          className={`w-4 h-4 shrink-0 transition-colors ${
+                          className={`absolute left-0 top-2 bottom-2 w-1 rounded-r-full transition-opacity duration-150 ${
                             active
-                              ? 'text-blue-400'
-                              : 'text-slate-400 group-hover:text-slate-200'
+                              ? 'bg-white opacity-100'
+                              : 'bg-sky-400 opacity-0 group-hover:opacity-100'
                           }`}
                         />
-                        {!desktopCollapsed && <span className="truncate">{item.name}</span>}
+                      )}
+                      <div
+                        className={`flex items-center gap-3 min-w-0 transition-transform duration-150 ${
+                          !desktopCollapsed && !active ? 'group-hover:translate-x-0.5' : ''
+                        }`}
+                      >
+                        <Icon
+                          className={`w-[17px] h-[17px] shrink-0 transition-colors duration-150 ${
+                            active
+                              ? 'text-white'
+                              : 'text-slate-400 group-hover:text-sky-300'
+                          }`}
+                        />
+                        {!desktopCollapsed && (
+                          <span className="truncate tracking-[-0.01em]">{item.name}</span>
+                        )}
                       </div>
                     </Link>
                   );
@@ -273,14 +286,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           })}
         </nav>
 
-        {/* Desktop Collapse Control */}
-        <div className="hidden lg:flex items-center justify-between px-3 py-2.5 border-t border-slate-800/80 bg-[#060d1b]">
+        {/* Desktop Collapse Toggle */}
+        <div className="hidden lg:flex items-center justify-between px-3 py-2.5 border-t border-slate-800/90 bg-[#060d1b]">
           {!desktopCollapsed && (
-            <span className="text-[11px] font-mono text-slate-500 px-1">v1.0 • DSS</span>
+            <span className="text-[11px] font-mono text-slate-400 px-1.5">ET-DSS v1.0</span>
           )}
           <button
             onClick={() => setDesktopCollapsed(!desktopCollapsed)}
-            className={`p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 transition ${
+            className={`px-2.5 py-1.5 rounded-lg border border-transparent text-slate-300 hover:text-white hover:bg-slate-800 hover:border-slate-700 transition-all ${
               desktopCollapsed ? 'mx-auto' : ''
             }`}
             title={desktopCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
@@ -288,7 +301,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             {desktopCollapsed ? (
               <ChevronRight className="w-4 h-4" />
             ) : (
-              <div className="flex items-center gap-1 text-[11px] font-medium text-slate-400">
+              <div className="flex items-center gap-1.5 text-xs font-medium">
                 <ChevronLeft className="w-3.5 h-3.5" />
                 <span>Collapse</span>
               </div>
@@ -297,14 +310,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </div>
 
         {/* User Footer Card */}
-        <div className="p-3 border-t border-slate-800/80 bg-[#050b18]">
+        <div className="p-3 border-t border-slate-800/90 bg-[#050b16]">
           <div
             className={`flex ${
-              desktopCollapsed ? 'flex-col gap-2 items-center py-2' : 'items-center justify-between p-2.5'
-            } rounded-xl bg-slate-900/90 border border-slate-800`}
+              desktopCollapsed
+                ? 'flex-col gap-2 items-center py-2.5 px-1'
+                : 'items-center justify-between p-2.5'
+            } rounded-xl bg-slate-900 border border-slate-700/70`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
+              <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center font-bold text-xs shrink-0 ring-1 ring-white/15">
                 {user?.full_name?.charAt(0) || 'U'}
               </div>
               {!desktopCollapsed && (
@@ -312,7 +327,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   <div className="text-xs font-semibold text-white truncate">
                     {user?.full_name || 'System User'}
                   </div>
-                  <div className="text-[11px] text-slate-400 font-medium capitalize truncate">
+                  <div className="text-[11px] text-sky-300/90 font-medium capitalize truncate">
                     {user?.role?.replace(/_/g, ' ') || 'Healthcare Staff'}
                   </div>
                 </div>
@@ -322,7 +337,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               onClick={() => logout()}
               title="Logout"
               aria-label="Logout"
-              className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors shrink-0"
+              className="p-2 text-slate-300 hover:text-rose-300 hover:bg-rose-500/20 border border-transparent hover:border-rose-500/40 rounded-lg transition-all shrink-0"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -332,18 +347,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col h-screen min-w-0 overflow-hidden">
-        {/* Clean Executive Top Header */}
-        <header className="h-16 shrink-0 bg-white border-b border-slate-200/90 px-4 sm:px-6 flex items-center justify-between z-30">
+        {/* Top Executive Bar */}
+        <header className="h-16 shrink-0 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between z-30 shadow-2xs">
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
-              className="p-2 -ml-2 text-slate-600 hover:text-slate-900 lg:hidden rounded-lg hover:bg-slate-100"
+              className="p-2 -ml-2 text-slate-700 hover:text-slate-950 lg:hidden rounded-lg hover:bg-slate-100 transition-colors"
               aria-label="Open Sidebar"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2 text-xs text-slate-500 min-w-0">
-              <span className="font-semibold text-slate-800 hidden sm:inline">Operational Console</span>
+              <span className="font-semibold text-slate-800 hidden sm:inline">
+                Operational Console
+              </span>
               <ChevronRight className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" />
               <span className="text-slate-900 capitalize font-semibold truncate text-sm sm:text-xs">
                 {currentSectionTitle}
@@ -352,8 +369,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
 
           <div className="flex items-center gap-3">
-            {/* Concise System Status */}
-            <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-50 border border-slate-200 text-xs font-medium text-slate-700">
+            <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50/70 border border-emerald-200 text-xs font-semibold text-emerald-800">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />
               <span>Decision Support Ready</span>
             </div>
@@ -362,10 +378,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <div className="relative" ref={notifRef}>
               <button
                 onClick={() => setNotificationsOpen(!notificationsOpen)}
-                className={`p-2 rounded-lg border transition-colors relative ${
+                className={`p-2 rounded-lg border transition-all relative ${
                   notificationsOpen
                     ? 'bg-slate-100 border-slate-300 text-slate-900'
-                    : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                    : 'bg-white border-slate-200 text-slate-700 hover:text-slate-950 hover:bg-slate-50 hover:border-slate-300'
                 }`}
                 title="Notifications"
                 aria-expanded={notificationsOpen}
@@ -379,7 +395,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               </button>
 
               {notificationsOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-xl shadow-xl border border-slate-200 py-3 z-50 text-xs">
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-xl border border-slate-200 py-3 z-50 text-xs">
                   <div className="flex items-center justify-between px-4 pb-2.5 border-b border-slate-100">
                     <span className="font-semibold text-slate-900">Priority Alerts</span>
                     <div className="flex items-center gap-2">
@@ -392,7 +408,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                           Mark all read
                         </button>
                       )}
-                      <span className="text-[10px] bg-slate-100 text-slate-700 font-bold px-2 py-0.5 rounded-full">
+                      <span className="text-[11px] bg-slate-100 text-slate-700 font-bold px-2 py-0.5 rounded-full">
                         {unreadCount} Unread
                       </span>
                     </div>
@@ -415,7 +431,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                         >
                           <div className="flex items-center justify-between">
                             <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
                                 alert.severity === 'critical'
                                   ? 'bg-rose-100 text-rose-800'
                                   : alert.severity === 'high'
@@ -425,7 +441,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                             >
                               {alert.severity}
                             </span>
-                            <span className="text-[11px] text-slate-400">
+                            <span className="text-[11px] text-slate-500">
                               {alert.timestamp
                                 ? new Date(alert.timestamp).toLocaleTimeString([], {
                                     hour: '2-digit',
@@ -437,7 +453,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                           <div className="font-semibold text-slate-900 mt-1 truncate">
                             {alert.title}
                           </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                          <div className="text-[11px] text-slate-600 mt-0.5 truncate">
                             {alert.facility}
                           </div>
                         </Link>
@@ -446,7 +462,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   </div>
 
                   <div className="px-4 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                    <span className="text-slate-400">Clinical Alert Stream</span>
+                    <span className="text-slate-500">Clinical Alert Stream</span>
                     <Link
                       href="/notifications"
                       onClick={() => setNotificationsOpen(false)}
@@ -459,20 +475,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               )}
             </div>
 
-            {/* Current Facility Indicator */}
+            {/* Active Facility Indicator */}
             <div className="text-right hidden xl:block border-l border-slate-200 pl-3">
               <div className="text-xs font-semibold text-slate-900 truncate max-w-[210px]">
                 {user?.facility_name || 'Tikur Anbessa Specialized Hospital'}
               </div>
-              <div className="text-[11px] font-mono text-slate-500">
+              <div className="text-[11px] font-mono text-slate-600">
                 {user?.facility_id ? `ETH-FAC-${user.facility_id}` : 'ETH-ADD-TASH'}
               </div>
             </div>
           </div>
         </header>
 
-        {/* Main Body */}
-        <main className="flex-1 p-4 sm:p-6 md:p-8 overflow-y-auto">{children}</main>
+        {/* Main Scroll Container */}
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">{children}</main>
       </div>
     </div>
   );

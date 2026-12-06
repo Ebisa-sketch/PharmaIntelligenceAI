@@ -11,7 +11,6 @@ import {
   ArrowLeft, 
   CheckCircle2, 
   TrendingUp, 
-  Sparkles, 
   BarChart3, 
   ShieldAlert, 
   Layers, 
