@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.audit_log import AuditLog
 from app.api.dependencies import get_current_user, has_cross_facility_access
+from app.core.security import sanitize_csv_cell
 from app.models.user import User
 
 router = APIRouter()
@@ -78,14 +79,17 @@ def export_audit_logs_csv(
 
     for log in logs:
         writer.writerow([
-            log.id,
-            log.timestamp.isoformat() if log.timestamp else "",
-            log.user_id or "",
-            log.action,
-            log.entity_type,
-            log.entity_id or "",
-            log.ip_address or "",
-            log.details or "",
+            sanitize_csv_cell(col)
+            for col in (
+                log.id,
+                log.timestamp.isoformat() if log.timestamp else "",
+                log.user_id or "",
+                log.action,
+                log.entity_type,
+                log.entity_id or "",
+                log.ip_address or "",
+                log.details or "",
+            )
         ])
 
     return Response(

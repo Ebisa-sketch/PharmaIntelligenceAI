@@ -16,8 +16,15 @@ from app.schemas.auth import (
     PasswordResetRequest,
     PasswordResetConfirm,
 )
-from app.core.security import create_password_reset_token, get_password_hash, verify_password_reset_token
-from app.api.dependencies import get_client_ip, get_current_user
+from app.core.security import (
+    auth_rate_limiter,
+    create_password_reset_token,
+    get_password_hash,
+    revoke_token,
+    validate_password_strength,
+    verify_password_reset_token,
+)
+from app.api.dependencies import get_client_ip, get_current_user, oauth2_scheme
 from app.models.user import User
 
 router = APIRouter()
@@ -38,6 +45,16 @@ def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
     )
 
 
+def _enforce_rate_limit(key: str) -> None:
+    allowed, retry_after = auth_rate_limiter.is_allowed(key)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many authentication attempts. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
 @router.post("/login", response_model=Token, summary="OAuth2 standard login")
 def login(
     request: Request,
@@ -46,14 +63,18 @@ def login(
     db: Session = Depends(get_db),
 ):
     """OAuth2 compatible token login issuing access token + HttpOnly refresh cookie."""
+    rate_key = f"login:{get_client_ip(request) or 'local'}:{form_data.username.lower()}"
+    _enforce_rate_limit(rate_key)
     service = AuthService(db)
     user = service.authenticate_user(form_data.username, form_data.password)
     if not user:
+        auth_rate_limiter.record_failure(rate_key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    auth_rate_limiter.reset(rate_key)
     AuditService.log_action(
         db,
         "USER_LOGIN",
@@ -75,14 +96,18 @@ def login_json(
     db: Session = Depends(get_db),
 ):
     """Direct JSON body login for Single Page Applications with HttpOnly refresh cookie."""
+    rate_key = f"login:{get_client_ip(request) or 'local'}:{body.email.lower()}"
+    _enforce_rate_limit(rate_key)
     service = AuthService(db)
     user = service.authenticate_user(body.email, body.password)
     if not user:
+        auth_rate_limiter.record_failure(rate_key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    auth_rate_limiter.reset(rate_key)
     AuditService.log_action(
         db,
         "USER_LOGIN_JSON",
@@ -141,9 +166,12 @@ def refresh_token(
 def logout(
     request: Request,
     response: Response,
+    token: Optional[str] = Depends(oauth2_scheme),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    revoke_token(token)
+    revoke_token(request.cookies.get(REFRESH_COOKIE_NAME))
     AuditService.log_action(
         db,
         "USER_LOGOUT",
@@ -163,6 +191,9 @@ def forgot_password(
     db: Session = Depends(get_db),
 ):
     """Records password recovery request cleanly without leaking account existence."""
+    rate_key = f"reset:{get_client_ip(request) or 'local'}"
+    _enforce_rate_limit(rate_key)
+    auth_rate_limiter.record_failure(rate_key)
     service = AuthService(db)
     user = service.user_repo.get_by_email(body.email)
     if user and user.is_active:
@@ -190,13 +221,17 @@ def reset_password(
     db: Session = Depends(get_db),
 ):
     """Validates signed recovery token and updates the user's password hash."""
-    if len(body.new_password) < 8:
+    rate_key = f"reset:{get_client_ip(request) or 'local'}"
+    _enforce_rate_limit(rate_key)
+    pw_error = validate_password_strength(body.new_password)
+    if pw_error:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password must be at least 8 characters long",
+            detail=pw_error,
         )
     email = verify_password_reset_token(body.token)
     if not email:
+        auth_rate_limiter.record_failure(rate_key)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or expired password reset token",
@@ -210,6 +245,8 @@ def reset_password(
         )
     user.hashed_password = get_password_hash(body.new_password)
     db.commit()
+    revoke_token(body.token)
+    auth_rate_limiter.reset(rate_key)
     AuditService.log_action(
         db,
         "PASSWORD_RESET_COMPLETED",

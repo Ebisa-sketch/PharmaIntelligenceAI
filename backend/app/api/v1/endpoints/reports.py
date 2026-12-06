@@ -18,6 +18,7 @@ from app.api.dependencies import (
     resolve_scoped_facility_id,
 )
 from app.models.user import User
+from app.core.security import sanitize_csv_cell
 from app.services.data_quality_service import DataQualityService
 from app.services.audit_service import AuditService
 from app.services.pdf_export import build_executive_pdf
@@ -143,19 +144,22 @@ def export_inventory_csv(
     for inv in inventories:
         dsr = round(inv.months_of_stock * 30.0, 1) if inv.months_of_stock else 0.0
         writer.writerow([
-            inv.facility.code if inv.facility else "",
-            inv.facility.name if inv.facility else "",
-            inv.facility.region if inv.facility else "",
-            inv.medicine.code if inv.medicine else "",
-            inv.medicine.name if inv.medicine else "",
-            inv.medicine.category if inv.medicine else "",
-            inv.current_stock,
-            inv.reserved_stock,
-            inv.usable_stock,
-            inv.months_of_stock,
-            dsr,
-            inv.stock_status,
-            inv.average_monthly_consumption,
+            sanitize_csv_cell(col)
+            for col in (
+                inv.facility.code if inv.facility else "",
+                inv.facility.name if inv.facility else "",
+                inv.facility.region if inv.facility else "",
+                inv.medicine.code if inv.medicine else "",
+                inv.medicine.name if inv.medicine else "",
+                inv.medicine.category if inv.medicine else "",
+                inv.current_stock,
+                inv.reserved_stock,
+                inv.usable_stock,
+                inv.months_of_stock,
+                dsr,
+                inv.stock_status,
+                inv.average_monthly_consumption,
+            )
         ])
 
     return Response(
@@ -208,20 +212,23 @@ def export_stockouts_csv(
         dsr = round(inv.months_of_stock * 30.0, 1) if inv.months_of_stock else 0.0
         priority = "High" if inv.stock_status in ["Stockout", "Understocked"] else "Normal"
         writer.writerow([
-            inv.facility.code if inv.facility else "",
-            inv.facility.name if inv.facility else "",
-            inv.facility.region if inv.facility else "",
-            inv.medicine.code if inv.medicine else "",
-            inv.medicine.name if inv.medicine else "",
-            inv.medicine.category if inv.medicine else "",
-            inv.medicine.vital_classification if inv.medicine else "",
-            inv.usable_stock,
-            inv.medicine.minimum_stock_level if inv.medicine else 0.0,
-            inv.medicine.lead_time_days if inv.medicine else 30,
-            dsr,
-            inv.months_of_stock,
-            inv.stock_status,
-            priority,
+            sanitize_csv_cell(col)
+            for col in (
+                inv.facility.code if inv.facility else "",
+                inv.facility.name if inv.facility else "",
+                inv.facility.region if inv.facility else "",
+                inv.medicine.code if inv.medicine else "",
+                inv.medicine.name if inv.medicine else "",
+                inv.medicine.category if inv.medicine else "",
+                inv.medicine.vital_classification if inv.medicine else "",
+                inv.usable_stock,
+                inv.medicine.minimum_stock_level if inv.medicine else 0.0,
+                inv.medicine.lead_time_days if inv.medicine else 30,
+                dsr,
+                inv.months_of_stock,
+                inv.stock_status,
+                priority,
+            )
         ])
 
     return Response(
@@ -276,18 +283,21 @@ def export_expiries_csv(
         days_remaining = (batch.expiry_date - today).days if batch.expiry_date else 0
         total_value = round(batch.quantity_remaining * (batch.unit_cost_etb or 0.0), 2)
         writer.writerow([
-            batch.facility.code if batch.facility else "",
-            batch.facility.name if batch.facility else "",
-            batch.medicine.code if batch.medicine else "",
-            batch.medicine.name if batch.medicine else "",
-            batch.batch_number,
-            batch.expiry_date.isoformat() if batch.expiry_date else "",
-            days_remaining,
-            batch.quantity_initial,
-            batch.quantity_remaining,
-            batch.unit_cost_etb,
-            total_value,
-            batch.status,
+            sanitize_csv_cell(col)
+            for col in (
+                batch.facility.code if batch.facility else "",
+                batch.facility.name if batch.facility else "",
+                batch.medicine.code if batch.medicine else "",
+                batch.medicine.name if batch.medicine else "",
+                batch.batch_number,
+                batch.expiry_date.isoformat() if batch.expiry_date else "",
+                days_remaining,
+                batch.quantity_initial,
+                batch.quantity_remaining,
+                batch.unit_cost_etb,
+                total_value,
+                batch.status,
+            )
         ])
 
     return Response(
@@ -341,18 +351,21 @@ def export_transfers_csv(
 
     for rec in recs:
         writer.writerow([
-            rec.id,
-            rec.source_facility.name if rec.source_facility else rec.source_facility_id,
-            rec.target_facility.name if rec.target_facility else rec.target_facility_id,
-            rec.medicine.code if rec.medicine else "",
-            rec.medicine.name if rec.medicine else "",
-            rec.batch.batch_number if rec.batch else "",
-            rec.quantity_recommended,
-            rec.estimated_transfer_cost_etb or 0.0,
-            rec.prevented_wastage_cost_etb or 0.0,
-            rec.status,
-            rec.priority,
-            rec.created_at.isoformat() if rec.created_at else "",
+            sanitize_csv_cell(col)
+            for col in (
+                rec.id,
+                rec.source_facility.name if rec.source_facility else rec.source_facility_id,
+                rec.target_facility.name if rec.target_facility else rec.target_facility_id,
+                rec.medicine.code if rec.medicine else "",
+                rec.medicine.name if rec.medicine else "",
+                rec.batch.batch_number if rec.batch else "",
+                rec.quantity_recommended,
+                rec.estimated_transfer_cost_etb or 0.0,
+                rec.prevented_wastage_cost_etb or 0.0,
+                rec.status,
+                rec.priority,
+                rec.created_at.isoformat() if rec.created_at else "",
+            )
         ])
 
     return Response(

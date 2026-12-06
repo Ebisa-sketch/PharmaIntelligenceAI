@@ -3,7 +3,7 @@ from typing import Optional
 from jose import JWTError, jwt
 from sqlalchemy.orm import Session
 from app.core.config import settings
-from app.core.security import verify_password, create_access_token, create_refresh_token
+from app.core.security import verify_password, create_access_token, create_refresh_token, is_token_revoked
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth import Token, UserSummary
@@ -46,6 +46,10 @@ class AuthService:
             payload = jwt.decode(
                 token_str, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
             )
+            if payload.get("type") == "password_reset":
+                return None
+            if is_token_revoked(payload.get("jti")):
+                return None
             user_id_str = payload.get("sub")
             if not user_id_str:
                 return None
@@ -53,7 +57,7 @@ class AuthService:
             if not user or not user.is_active:
                 return None
             return self.create_user_token(user)
-        except JWTError:
+        except (JWTError, ValueError):
             return None
 
     def get_user_summary(self, user: User) -> UserSummary:

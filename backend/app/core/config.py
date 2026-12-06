@@ -70,6 +70,8 @@ class Settings(BaseSettings):
             )
         if self.DEBUG:
             raise RuntimeError("Production startup blocked: DEBUG must be False when ENVIRONMENT=production.")
+        if "*" in self.BACKEND_CORS_ORIGINS:
+            raise RuntimeError("Production startup blocked: wildcard '*' is forbidden in BACKEND_CORS_ORIGINS.")
 
 
 settings = Settings()

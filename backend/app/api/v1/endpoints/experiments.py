@@ -2,7 +2,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 from app.database.session import get_db
-from app.api.dependencies import get_client_ip, get_current_user
+from app.api.dependencies import get_client_ip, get_current_user, require_roles
 from app.models.user import User
 from app.services.experiment_service import ExperimentService
 from app.services.audit_service import AuditService
@@ -48,7 +48,7 @@ def run_experiment(
     payload: Dict[str, Any],
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(["admin", "data_analyst", "pharmacy_manager"])),
 ) -> Dict[str, Any]:
     """Executes a comparative evaluation between baseline and AI-driven supply decisions."""
     service = ExperimentService(db)

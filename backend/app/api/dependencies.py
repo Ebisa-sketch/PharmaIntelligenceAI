@@ -1,3 +1,4 @@
+import ipaddress
 from typing import Callable, List, Optional, Union
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
@@ -6,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.permissions import RoleEnum, ROLE_ALIASES
+from app.core.security import is_token_revoked
 from app.database.session import get_db
 from app.models.user import User
 
@@ -31,6 +33,11 @@ def get_current_user(
         payload = jwt.decode(
             token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
         )
+        token_type = payload.get("type", "access")
+        if token_type != "access":
+            raise credentials_exception
+        if is_token_revoked(payload.get("jti")):
+            raise credentials_exception
         user_id_str: Optional[str] = payload.get("sub")
         if user_id_str is None:
             raise credentials_exception
@@ -101,14 +108,17 @@ CROSS_FACILITY_ROLES = {
 
 
 def get_client_ip(request: Optional[Request]) -> Optional[str]:
-    """Extracts the client IP address from X-Forwarded-For or socket peer info (FR-12.2)."""
+    """Extracts and validates the client IP address from X-Forwarded-For or socket peer info (FR-12.2)."""
     if request is None:
         return None
     forwarded = request.headers.get("x-forwarded-for") if request.headers else None
     if forwarded:
         first_ip = forwarded.split(",")[0].strip()
         if first_ip:
-            return first_ip
+            try:
+                return str(ipaddress.ip_address(first_ip))
+            except ValueError:
+                pass
     return request.client.host if request.client else None
 
 
