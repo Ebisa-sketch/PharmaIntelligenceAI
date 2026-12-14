@@ -1,6 +1,8 @@
 import json
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
+import numpy as np
+from sklearn.ensemble import IsolationForest
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
@@ -36,6 +38,13 @@ class DataQualityService:
 
         batches = self.db.query(Batch).filter(Batch.facility_id == facility_id).all()
         inventories = self.db.query(Inventory).filter(Inventory.facility_id == facility_id).all()
+        transactions = (
+            self.db.query(InventoryTransaction)
+            .filter(InventoryTransaction.facility_id == facility_id)
+            .order_by(InventoryTransaction.id.desc())
+            .limit(500)
+            .all()
+        )
         today = date.today()
 
         total_batches = len(batches)
@@ -53,7 +62,7 @@ class DataQualityService:
         issues: List[Dict[str, Any]] = []
 
         # If facility has no records yet
-        if total_batches == 0 and total_inventories == 0:
+        if total_batches == 0 and total_inventories == 0 and len(transactions) == 0:
             return {
                 "facility_id": facility_id,
                 "facility_name": facility_name,
@@ -190,6 +199,57 @@ class DataQualityService:
                     "description": f"Medicine #{inv.medicine_id} ledger stock ({inv.current_stock}) mismatches active batches sum ({batch_sum}), discrepancy: {discrepancy}.",
                     "details": json.dumps({"current_stock": inv.current_stock, "batch_sum": batch_sum, "discrepancy": discrepancy}),
                 })
+
+        # 3. Transaction Anomaly Detection (FR-04.3): IQR > 3.0 & IsolationForest
+        tx_by_med: Dict[int, List[InventoryTransaction]] = {}
+        for tx in transactions:
+            tx_by_med.setdefault(tx.medicine_id, []).append(tx)
+
+        flagged_tx_ids = set()
+        for med_id, med_txs in tx_by_med.items():
+            if len(med_txs) < 4:
+                continue
+            vals = np.array([float(t.quantity) for t in med_txs], dtype=float)
+            q1, q3 = np.percentile(vals, [25.0, 75.0])
+            iqr = float(q3 - q1)
+            if iqr <= 0.0:
+                continue
+            upper_bound = float(q3 + 3.0 * iqr)
+            lower_bound = max(0.0, float(q1 - 3.0 * iqr))
+            for t in med_txs:
+                q_val = float(t.quantity)
+                if q_val > upper_bound or q_val < lower_bound:
+                    flagged_tx_ids.add(t.id)
+                    plausibility_deductions += 5.0
+                    issues.append({
+                        "facility_id": facility_id,
+                        "medicine_id": med_id,
+                        "issue_type": "TRANSACTION_ANOMALY_IQR",
+                        "severity": "WARNING",
+                        "dimension": "Plausibility",
+                        "field_name": "quantity",
+                        "description": f"Transaction #{t.id} quantity ({q_val}) exceeds 3.0x IQR bounds [{lower_bound:.1f}, {upper_bound:.1f}].",
+                        "details": json.dumps({"transaction_id": t.id, "quantity": q_val, "iqr": iqr, "upper_bound": upper_bound}),
+                    })
+
+        if len(transactions) >= 8:
+            matrix = np.array([[float(t.quantity), float(t.medicine_id)] for t in transactions], dtype=float)
+            iso = IsolationForest(contamination=0.05, random_state=42)
+            preds = iso.fit_predict(matrix)
+            for t, pred in zip(transactions, preds):
+                if pred == -1 and t.id not in flagged_tx_ids:
+                    flagged_tx_ids.add(t.id)
+                    plausibility_deductions += 4.0
+                    issues.append({
+                        "facility_id": facility_id,
+                        "medicine_id": t.medicine_id,
+                        "issue_type": "TRANSACTION_ANOMALY_ISOLATION_FOREST",
+                        "severity": "WARNING",
+                        "dimension": "Plausibility",
+                        "field_name": "quantity",
+                        "description": f"IsolationForest flagged transaction #{t.id} (qty={t.quantity}, type={t.transaction_type}) as a statistical outlier.",
+                        "details": json.dumps({"transaction_id": t.id, "quantity": float(t.quantity), "algorithm": "IsolationForest"}),
+                    })
 
         # Calculate final dimensional scores bounded [0.0, 100.0]
         dim_scores["Completeness"] = max(0.0, 100.0 - completeness_deductions)

@@ -24,6 +24,15 @@ test.describe('PharmaIntelligence AI Clinical UI Workflows', () => {
     await page.getByRole('button', { name: /all \(/i }).click();
     await page.getByRole('button', { name: /Refresh/i }).click();
 
+    // Verify user profile short-info dropdown opens and closes cleanly
+    await page.getByRole('button', { name: 'Open profile summary' }).click();
+    const profileDialog = page.getByRole('dialog', { name: 'User Profile Summary' });
+    await expect(profileDialog).toBeVisible();
+    await expect(profileDialog.getByText('Assigned Facility')).toBeVisible();
+    await expect(profileDialog.getByText('Access Scope')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(profileDialog).toBeHidden();
+
     // Verify sidebar collapse keeps logout button accessible
     const collapseBtn = page.getByTitle('Collapse Sidebar');
     if (await collapseBtn.isVisible()) {

@@ -26,12 +26,19 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path, monkeypatch):
     assert "user_session_revocations" in tables_after_up
     assert "notification_reads" in tables_after_up
 
+    inspector_up = inspect(engine)
+    fac_cols_up = {c["name"] for c in inspector_up.get_columns("facilities")}
+    med_cols_up = {c["name"] for c in inspector_up.get_columns("medicines")}
+    assert "has_cold_chain" in fac_cols_up
+    assert "storage_requirement" in med_cols_up
+
     command.downgrade(alembic_cfg, "0001_initial_schema")
     tables_after_down = set(inspect(engine).get_table_names())
     assert "system_configurations" not in tables_after_down
     assert "model_experiments" not in tables_after_down
     assert "revoked_tokens" not in tables_after_down
     assert "notification_reads" not in tables_after_down
+    assert "has_cold_chain" not in {c["name"] for c in inspect(engine).get_columns("facilities")}
 
     command.upgrade(alembic_cfg, "head")
     tables_final = set(inspect(engine).get_table_names())
@@ -40,4 +47,6 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path, monkeypatch):
     assert "revoked_tokens" in tables_final
     assert "user_session_revocations" in tables_final
     assert "notification_reads" in tables_final
+    assert "has_cold_chain" in {c["name"] for c in inspect(engine).get_columns("facilities")}
+    assert "storage_requirement" in {c["name"] for c in inspect(engine).get_columns("medicines")}
     engine.dispose()

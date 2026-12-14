@@ -24,6 +24,7 @@ class InventoryUpdate(BaseModel):
 
 class InventoryResponse(InventoryBase):
     id: int
+    quarantine_stock: float = 0.0
     last_counted_date: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime

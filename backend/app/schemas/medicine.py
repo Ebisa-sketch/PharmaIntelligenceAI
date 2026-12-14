@@ -13,6 +13,7 @@ class MedicineBase(BaseModel):
     unit_of_measure: str
     is_essential: bool = True
     vital_classification: str = "Essential"
+    storage_requirement: str = "Ambient"
     minimum_stock_level: float = 0.0
     reorder_point: float = 0.0
     lead_time_days: int = 30
@@ -32,6 +33,7 @@ class MedicineUpdate(BaseModel):
     unit_of_measure: Optional[str] = None
     is_essential: Optional[bool] = None
     vital_classification: Optional[str] = None
+    storage_requirement: Optional[str] = None
     minimum_stock_level: Optional[float] = None
     reorder_point: Optional[float] = None
     lead_time_days: Optional[int] = None

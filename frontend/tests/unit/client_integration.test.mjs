@@ -150,3 +150,15 @@ test('Frontend Production API Guard: assertOfflineAllowed throws in production b
   assert.doesNotMatch(apiSource, /\/imports\/\?limit=/);
 });
 
+test('Frontend Inventory & Import Contract: positive transaction quantities and explicit adjustment types', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const invPage = readFileSync(resolve(process.cwd(), 'src/app/(dashboard)/inventory/page.tsx'), 'utf8');
+  const importPage = readFileSync(resolve(process.cwd(), 'src/app/(dashboard)/inventory/import/page.tsx'), 'utf8');
+  assert.doesNotMatch(invPage, /-Math\.abs\(/);
+  assert.match(invPage, /Adjustment_Positive/);
+  assert.match(invPage, /Adjustment_Negative/);
+  assert.doesNotMatch(importPage, /Issue,-580/);
+  assert.match(importPage, /importTransactions/);
+});
+

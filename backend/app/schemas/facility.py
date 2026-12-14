@@ -13,6 +13,7 @@ class FacilityBase(BaseModel):
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     storage_capacity_m3: Optional[float] = None
+    has_cold_chain: bool = True
     is_active: bool = True
 
 
@@ -30,6 +31,7 @@ class FacilityUpdate(BaseModel):
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     storage_capacity_m3: Optional[float] = None
+    has_cold_chain: Optional[bool] = None
     is_active: Optional[bool] = None
 
 

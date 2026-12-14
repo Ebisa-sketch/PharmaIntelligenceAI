@@ -20,6 +20,7 @@ import {
   LogOut,
   ChevronRight,
   ChevronLeft,
+  ChevronDown,
   Activity,
   Menu,
   X,
@@ -29,6 +30,7 @@ import {
   Settings as SettingsIcon,
   Bell,
   UploadCloud,
+  Mail,
 } from 'lucide-react';
 import { notificationsApi } from '@/lib/api';
 import { NotificationItem } from '@/types';
@@ -114,9 +116,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [topProfileOpen, setTopProfileOpen] = useState(false);
+  const [sidebarProfileOpen, setSidebarProfileOpen] = useState(false);
   const [liveAlerts, setLiveAlerts] = useState<NotificationItem[]>([]);
   const [notificationsLoaded, setNotificationsLoaded] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
+  const topProfileRef = useRef<HTMLDivElement>(null);
+  const sidebarProfileRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
@@ -155,12 +161,30 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
-      if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (notifRef.current && !notifRef.current.contains(target)) {
         setNotificationsOpen(false);
+      }
+      if (topProfileRef.current && !topProfileRef.current.contains(target)) {
+        setTopProfileOpen(false);
+      }
+      if (sidebarProfileRef.current && !sidebarProfileRef.current.contains(target)) {
+        setSidebarProfileOpen(false);
+      }
+    }
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setNotificationsOpen(false);
+        setTopProfileOpen(false);
+        setSidebarProfileOpen(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
   }, []);
 
   const isActive = (href: string) => {
@@ -180,6 +204,97 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const unreadCount = liveAlerts.filter((a) => !a.isRead).length;
   const currentSectionTitle =
     pathname.split('/')[1]?.replace(/-/g, ' ') || 'Executive Overview';
+  const normalizedRole = (user?.role || '').toLowerCase();
+  const hasCrossFacilityScope = [
+    'admin',
+    'system_admin',
+    'regional_manager',
+    'regional_supply_chain_manager',
+    'data_analyst',
+    'auditor',
+  ].includes(normalizedRole);
+  const displayRole = user?.role?.replace(/_/g, ' ') || 'Healthcare Staff';
+  const displayFacility = user?.facility_name || 'Tikur Anbessa Specialized Hospital';
+  const displayFacilityCode = user?.facility_id ? `ETH-FAC-${user.facility_id}` : 'ETH-ADD-TASH';
+  const accessScopeLabel = hasCrossFacilityScope ? 'Cross-Facility Network' : 'Facility-Scoped';
+
+  const renderProfileDropdown = (onClose: () => void, positionClass: string) => (
+    <div
+      role="dialog"
+      aria-label="User Profile Summary"
+      className={`absolute ${positionClass} w-72 bg-white rounded-2xl shadow-xl border border-slate-200 p-3.5 z-50 text-xs text-slate-800`}
+    >
+      <div className="flex items-start gap-3 pb-3 border-b border-slate-100">
+        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center font-bold text-sm shrink-0">
+          {user?.full_name?.charAt(0) || 'U'}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-slate-900 truncate">
+              {user?.full_name || 'System User'}
+            </span>
+            <span
+              className={`shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
+                user?.is_active !== false
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+              }`}
+            >
+              {user?.is_active !== false ? 'Active' : 'Inactive'}
+            </span>
+          </div>
+          <div className="flex items-center gap-1 text-[11px] text-slate-500 mt-0.5 truncate">
+            <Mail className="w-3 h-3 shrink-0" />
+            <span className="truncate">{user?.email || 'user@pharmaintelligence.et'}</span>
+          </div>
+          <span className="inline-block mt-1.5 px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-semibold capitalize">
+            {displayRole}
+          </span>
+        </div>
+      </div>
+
+      <div className="py-2.5 space-y-2 border-b border-slate-100 text-[11px]">
+        <div className="flex items-start gap-2">
+          <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+          <div className="min-w-0">
+            <div className="text-slate-400 uppercase tracking-wider text-[10px] font-semibold">
+              Assigned Facility
+            </div>
+            <div className="font-semibold text-slate-800 truncate">{displayFacility}</div>
+            <div className="font-mono text-[10px] text-slate-500">{displayFacilityCode}</div>
+          </div>
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-slate-500">
+            <ShieldCheck className="w-3.5 h-3.5 text-slate-400" />
+            Access Scope
+          </span>
+          <span className="font-semibold text-slate-800">{accessScopeLabel}</span>
+        </div>
+      </div>
+
+      <div className="pt-2 flex items-center justify-between gap-2">
+        <Link
+          href="/settings"
+          onClick={onClose}
+          className="flex-1 text-center py-1.5 px-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 font-semibold transition-colors"
+        >
+          Preferences
+        </Link>
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            logout();
+          }}
+          className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold transition-colors"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          Sign Out
+        </button>
+      </div>
+    </div>
+  );
 
   if (authLoading || !isAuthenticated) {
     return (
@@ -326,29 +441,40 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </div>
 
         {/* User Footer Card */}
-        <div className="p-3 border-t border-slate-800/90 bg-[#050b16]">
+        <div className="relative p-3 border-t border-slate-800/90 bg-[#050b16]" ref={sidebarProfileRef}>
+          {sidebarProfileOpen &&
+            renderProfileDropdown(
+              () => setSidebarProfileOpen(false),
+              desktopCollapsed ? 'left-full bottom-3 ml-2' : 'left-3 bottom-full mb-2'
+            )}
           <div
             className={`flex ${
               desktopCollapsed
                 ? 'flex-col gap-2 items-center py-2.5 px-1'
-                : 'items-center justify-between p-2.5'
+                : 'items-center justify-between p-2'
             } rounded-xl bg-slate-900 border border-slate-700/70`}
           >
-            <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarProfileOpen((prev) => !prev)}
+              aria-expanded={sidebarProfileOpen}
+              aria-label="Toggle sidebar profile summary"
+              className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-lg p-1 hover:bg-slate-800/80 transition-colors focus:outline-none focus:ring-2 focus:ring-sky-400/60"
+            >
               <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center font-bold text-xs shrink-0 ring-1 ring-white/15">
                 {user?.full_name?.charAt(0) || 'U'}
               </div>
               {!desktopCollapsed && (
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold text-white truncate">
                     {user?.full_name || 'System User'}
                   </div>
                   <div className="text-[11px] text-sky-300/90 font-medium capitalize truncate">
-                    {user?.role?.replace(/_/g, ' ') || 'Healthcare Staff'}
+                    {displayRole}
                   </div>
                 </div>
               )}
-            </div>
+            </button>
             <button
               onClick={() => logout()}
               title="Logout"
@@ -491,14 +617,41 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               )}
             </div>
 
-            {/* Active Facility Indicator */}
-            <div className="text-right hidden xl:block border-l border-slate-200 pl-3">
-              <div className="text-xs font-semibold text-slate-900 truncate max-w-[210px]">
-                {user?.facility_name || 'Tikur Anbessa Specialized Hospital'}
-              </div>
-              <div className="text-[11px] font-mono text-slate-600">
-                {user?.facility_id ? `ETH-FAC-${user.facility_id}` : 'ETH-ADD-TASH'}
-              </div>
+            {/* User Profile Short-Info Dropdown */}
+            <div className="relative border-l border-slate-200 pl-3" ref={topProfileRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  setNotificationsOpen(false);
+                  setTopProfileOpen((prev) => !prev);
+                }}
+                aria-expanded={topProfileOpen}
+                aria-label="Open profile summary"
+                className={`flex items-center gap-2.5 rounded-xl px-2 py-1.5 border transition-all ${
+                  topProfileOpen
+                    ? 'bg-slate-100 border-slate-300'
+                    : 'bg-white border-transparent hover:bg-slate-50 hover:border-slate-200'
+                }`}
+              >
+                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
+                  {user?.full_name?.charAt(0) || 'U'}
+                </div>
+                <div className="text-left hidden xl:block min-w-0">
+                  <div className="text-xs font-semibold text-slate-900 truncate max-w-[190px]">
+                    {displayFacility}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-600 truncate">
+                    {displayFacilityCode} · <span className="capitalize font-sans">{displayRole}</span>
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-slate-500 transition-transform ${
+                    topProfileOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {topProfileOpen && renderProfileDropdown(() => setTopProfileOpen(false), 'right-0 mt-2')}
             </div>
           </div>
         </header>

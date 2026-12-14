@@ -69,6 +69,7 @@ export interface InventoryItem {
   current_quantity: number;
   allocated_quantity: number;
   available_quantity: number;
+  quarantine_quantity?: number;
   reorder_level: number;
   lead_time_days: number;
   stock_status: 'Adequate' | 'Understocked' | 'Overstocked' | 'Stockout' | string;

@@ -109,8 +109,8 @@ export default function MedicinesCatalogPage() {
       try {
         const data = await medicinesApi.list();
         setMedicines(data);
-      } catch (err) {
-        console.error('Failed to load medicines:', err);
+      } catch (err: any) {
+        setFeedback({ type: 'error', text: err?.message || 'Failed to load medicines catalog.' });
       } finally {
         setIsLoading(false);
       }

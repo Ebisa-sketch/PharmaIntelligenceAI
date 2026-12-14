@@ -1,6 +1,7 @@
 from typing import List, Optional
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from app.models.batch import Batch
 from app.models.inventory import Inventory
 from app.models.transaction import InventoryTransaction
 from app.schemas.inventory import TransactionCreate
@@ -33,7 +34,28 @@ class InventoryRepository:
         if stock_status:
             stmt = stmt.where(Inventory.stock_status == stock_status)
         stmt = stmt.offset(skip).limit(limit)
-        return list(self.db.scalars(stmt).all())
+        items = list(self.db.scalars(stmt).all())
+        if not items:
+            return items
+
+        q_stmt = (
+            select(
+                Batch.facility_id,
+                Batch.medicine_id,
+                func.coalesce(func.sum(Batch.quantity_remaining), 0.0),
+            )
+            .where(Batch.status == "Quarantined", Batch.quantity_remaining > 0)
+            .group_by(Batch.facility_id, Batch.medicine_id)
+        )
+        if facility_id:
+            q_stmt = q_stmt.where(Batch.facility_id == facility_id)
+        quarantine_map = {
+            (int(fac_id), int(med_id)): float(total)
+            for fac_id, med_id, total in self.db.execute(q_stmt).all()
+        }
+        for inv in items:
+            setattr(inv, "quarantine_stock", quarantine_map.get((inv.facility_id, inv.medicine_id), 0.0))
+        return items
 
     def create(
         self, facility_id: int, medicine_id: int, current_stock: float = 0.0, commit: bool = True

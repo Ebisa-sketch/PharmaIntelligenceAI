@@ -355,3 +355,308 @@ def test_expiry_reconciliation_consumption_recalculation_maintenance_and_metrics
     assert "pharmaintelligence_db_up 1" in body
     assert "pharmaintelligence_active_facilities" in body
     assert "pharmaintelligence_active_batches" in body
+
+
+def test_manual_redistribution_proposal_creation_validation_and_scope(
+    client: TestClient, db_session: Session, admin_token_headers: dict
+):
+    fac_src = Facility(
+        code="ETH-MAN-SRC",
+        name="Manual Proposal Source",
+        facility_type="Referral Hospital",
+        region="Addis Ababa",
+        latitude=9.01,
+        longitude=38.75,
+        is_active=True,
+    )
+    fac_dst = Facility(
+        code="ETH-MAN-DST",
+        name="Manual Proposal Target",
+        facility_type="General Hospital",
+        region="Oromia",
+        latitude=8.55,
+        longitude=39.27,
+        is_active=True,
+    )
+    med = Medicine(
+        code="MED-MAN-01",
+        name="Azithromycin 500mg",
+        category="Antibiotics",
+        dosage_form="Tablet",
+        strength="500mg",
+        unit_of_measure="Tablet",
+        is_essential=True,
+        vital_classification="Vital",
+        minimum_stock_level=50.0,
+        reorder_point=100.0,
+        lead_time_days=14,
+    )
+    db_session.add_all([fac_src, fac_dst, med])
+    db_session.flush()
+
+    batch = Batch(
+        facility_id=fac_src.id,
+        medicine_id=med.id,
+        batch_number="MAN-LOT-01",
+        expiry_date=date.today() + timedelta(days=60),
+        quantity_initial=120.0,
+        quantity_remaining=120.0,
+        unit_cost_etb=30.0,
+        status="Active",
+    )
+    inv = Inventory(
+        facility_id=fac_src.id,
+        medicine_id=med.id,
+        current_stock=120.0,
+        reserved_stock=0.0,
+        usable_stock=120.0,
+    )
+    db_session.add_all([batch, inv])
+
+    mgr_role = db_session.query(Role).filter_by(name="pharmacy_manager").one()
+    other_mgr = User(
+        email="other_fac_mgr@pharmaintelligence.et",
+        full_name="Target Only Manager",
+        hashed_password=security.get_password_hash("TargetMgr123!"),
+        is_active=True,
+        role_id=mgr_role.id,
+        facility_id=fac_dst.id,
+    )
+    db_session.add(other_mgr)
+    db_session.commit()
+
+    other_headers = {"Authorization": f"Bearer {security.create_access_token(other_mgr.id)}"}
+    forbidden_res = client.post(
+        "/api/v1/redistribution/recommendations",
+        headers=other_headers,
+        json={
+            "source_facility_id": fac_src.id,
+            "target_facility_id": fac_dst.id,
+            "medicine_id": med.id,
+            "batch_id": batch.id,
+            "quantity_recommended": 50.0,
+            "priority": "High",
+            "rationale": "Cross-facility request by non-donor manager should be blocked",
+        },
+    )
+    assert forbidden_res.status_code == 403
+
+    over_res = client.post(
+        "/api/v1/redistribution/recommendations",
+        headers=admin_token_headers,
+        json={
+            "source_facility_id": fac_src.id,
+            "target_facility_id": fac_dst.id,
+            "medicine_id": med.id,
+            "batch_id": batch.id,
+            "quantity_recommended": 500.0,
+            "priority": "High",
+            "rationale": "Over donor stock test",
+        },
+    )
+    assert over_res.status_code == 409
+
+    ok_res = client.post(
+        "/api/v1/redistribution/recommendations",
+        headers=admin_token_headers,
+        json={
+            "source_facility_id": fac_src.id,
+            "target_facility_id": fac_dst.id,
+            "medicine_id": med.id,
+            "batch_id": batch.id,
+            "quantity_recommended": 50.0,
+            "priority": "High",
+            "rationale": "FEFO transfer from expiry prevention screen",
+        },
+    )
+    assert ok_res.status_code == 201
+    created = ok_res.json()
+    assert created["status"] == "Pending"
+    assert created["batch_id"] == batch.id
+    assert created["prevented_wastage_cost_etb"] == 1500.0
+    assert created["mathematical_proof"] is not None
+    assert (
+        db_session.query(AuditLog)
+        .filter(
+            AuditLog.action == "CREATE_REDISTRIBUTION_PROPOSAL",
+            AuditLog.entity_id == str(created["id"]),
+        )
+        .first()
+        is not None
+    )
+
+
+def test_cold_chain_compatibility_iqr_isolation_forest_quarantine_and_forecast(
+    client: TestClient, db_session: Session, admin_token_headers: dict
+):
+    from app.ml.redistribution_optimizer import MILPRedistributionOptimizer
+    from app.services.forecasting_service import ForecastingService
+
+    # 1. Cold-chain facility vs non-cold-chain recipient
+    donor_cold = Facility(
+        code="ETH-CC-DONOR",
+        name="Cold Chain Hub",
+        facility_type="Referral Hospital",
+        region="Addis Ababa",
+        latitude=9.01,
+        longitude=38.75,
+        has_cold_chain=True,
+        is_active=True,
+    )
+    recip_ambient_only = Facility(
+        code="ETH-CC-AMBIENT",
+        name="Rural Post No Cold Chain",
+        facility_type="Health Center",
+        region="Addis Ababa",
+        latitude=9.03,
+        longitude=38.74,
+        has_cold_chain=False,
+        is_active=True,
+    )
+    insulin = Medicine(
+        code="MED-CC-INS",
+        name="Insulin Glargine 100IU",
+        category="Endocrine",
+        dosage_form="Pen",
+        strength="100IU/mL",
+        unit_of_measure="Pen",
+        is_essential=True,
+        vital_classification="Vital",
+        storage_requirement="Cold_Chain_2_8C",
+        minimum_stock_level=100.0,
+        reorder_point=150.0,
+        lead_time_days=14,
+    )
+    db_session.add_all([donor_cold, recip_ambient_only, insulin])
+    db_session.flush()
+
+    donor_inv = Inventory(
+        facility_id=donor_cold.id,
+        medicine_id=insulin.id,
+        current_stock=500.0,
+        reserved_stock=0.0,
+        usable_stock=500.0,
+        average_monthly_consumption=30.0,
+    )
+    recip_inv = Inventory(
+        facility_id=recip_ambient_only.id,
+        medicine_id=insulin.id,
+        current_stock=10.0,
+        reserved_stock=0.0,
+        usable_stock=10.0,
+        average_monthly_consumption=30.0,
+    )
+    active_lot = Batch(
+        facility_id=donor_cold.id,
+        medicine_id=insulin.id,
+        batch_number="INS-ACTIVE-01",
+        expiry_date=date.today() + timedelta(days=180),
+        quantity_initial=500.0,
+        quantity_remaining=500.0,
+        unit_cost_etb=85.0,
+        status="Active",
+    )
+    quarantined_lot = Batch(
+        facility_id=donor_cold.id,
+        medicine_id=insulin.id,
+        batch_number="INS-QUAR-01",
+        expiry_date=date.today() + timedelta(days=90),
+        quantity_initial=45.0,
+        quantity_remaining=45.0,
+        unit_cost_etb=85.0,
+        status="Quarantined",
+    )
+    db_session.add_all([donor_inv, recip_inv, active_lot, quarantined_lot])
+    db_session.commit()
+
+    # MILP optimizer must block Cold_Chain_2_8C allocation to has_cold_chain=False facility
+    optimizer = MILPRedistributionOptimizer(max_distance_km=150.0, min_shelf_life_days=30)
+    opt_res = optimizer.solve(
+        facilities=[
+            {"id": donor_cold.id, "name": donor_cold.name, "latitude": 9.01, "longitude": 38.75, "has_cold_chain": True},
+            {"id": recip_ambient_only.id, "name": recip_ambient_only.name, "latitude": 9.03, "longitude": 38.74, "has_cold_chain": False},
+        ],
+        medicines=[{"id": insulin.id, "name": insulin.name, "storage_requirement": "Cold_Chain_2_8C", "minimum_stock_level": 100.0}],
+        inventories=[
+            {"id": donor_inv.id, "facility_id": donor_cold.id, "medicine_id": insulin.id, "usable_stock": 500.0},
+            {"id": recip_inv.id, "facility_id": recip_ambient_only.id, "medicine_id": insulin.id, "usable_stock": 10.0},
+        ],
+        batches=[
+            {
+                "id": active_lot.id,
+                "facility_id": donor_cold.id,
+                "medicine_id": insulin.id,
+                "batch_number": active_lot.batch_number,
+                "expiry_date": active_lot.expiry_date,
+                "quantity_remaining": 500.0,
+                "unit_cost_etb": 85.0,
+                "status": "Active",
+            }
+        ],
+    )
+    assert opt_res["allocations"] == []
+
+    # Manual proposal endpoint must also reject cold-chain incompatible target (409)
+    cold_reject = client.post(
+        "/api/v1/redistribution/recommendations",
+        headers=admin_token_headers,
+        json={
+            "source_facility_id": donor_cold.id,
+            "target_facility_id": recip_ambient_only.id,
+            "medicine_id": insulin.id,
+            "batch_id": active_lot.id,
+            "quantity_recommended": 50.0,
+            "priority": "High",
+            "rationale": "Should fail cold-chain validation",
+        },
+    )
+    assert cold_reject.status_code == 409
+    assert "Cold-chain" in cold_reject.json()["detail"]
+
+    # 2. Inventory API exposes quarantine_stock from Quarantined lots (FR-05.1)
+    inv_res = client.get(f"/api/v1/inventory/?facility_id={donor_cold.id}", headers=admin_token_headers)
+    assert inv_res.status_code == 200
+    assert inv_res.json()[0]["quarantine_stock"] == 45.0
+
+    # 3. DQI detects IQR > 3.0 and IsolationForest transaction outliers (FR-04.3)
+    base_dt = datetime.now(timezone.utc) - timedelta(days=90)
+    normal_qtys = [10.0, 12.0, 11.0, 13.0, 10.5, 11.5, 12.5, 14.0]
+    for idx, q_val in enumerate(normal_qtys):
+        db_session.add(
+            InventoryTransaction(
+                facility_id=donor_cold.id,
+                medicine_id=insulin.id,
+                batch_id=active_lot.id,
+                transaction_type="Issue",
+                quantity=q_val,
+                transaction_date=base_dt + timedelta(days=idx * 10),
+                reference_number=f"NORM-CC-{idx}",
+            )
+        )
+    db_session.add(
+        InventoryTransaction(
+            facility_id=donor_cold.id,
+            medicine_id=insulin.id,
+            batch_id=active_lot.id,
+            transaction_type="Issue",
+            quantity=950.0,
+            transaction_date=base_dt + timedelta(days=85),
+            reference_number="ANOMALY-CC-SPIKE",
+        )
+    )
+    db_session.commit()
+
+    dq_res = client.get(
+        f"/api/v1/data-quality/facilities/{donor_cold.id}/assessment?persist=false",
+        headers=admin_token_headers,
+    )
+    assert dq_res.status_code == 200
+    assert dq_res.json()["dqi_score"] < 100.0
+    plaus_dim = next(d for d in dq_res.json()["dimensions"] if d["dimension"] == "Plausibility")
+    assert plaus_dim["issue_count"] >= 1
+
+    # 4. Forecasting consumes mixed-case "Issue" transactions cleanly (FR-06)
+    series = ForecastingService(db_session)._get_historical_monthly_consumption(donor_cold.id, insulin.id)
+    assert sum(series) >= 950.0
+
+

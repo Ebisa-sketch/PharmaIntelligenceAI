@@ -36,7 +36,7 @@ class ForecastingService:
             .filter(
                 InventoryTransaction.facility_id == facility_id,
                 InventoryTransaction.medicine_id == medicine_id,
-                InventoryTransaction.transaction_type.in_(["DISPENSATION", "ISSUE"]),
+                func.lower(InventoryTransaction.transaction_type).in_(["dispensation", "issue"]),
             )
             .order_by(InventoryTransaction.transaction_date.asc())
             .all()

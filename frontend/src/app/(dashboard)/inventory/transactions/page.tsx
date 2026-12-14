@@ -6,8 +6,9 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { inventoryApi, facilitiesApi } from '@/lib/api';
 import { InventoryTransaction, Facility } from '@/types';
-import { Search, History, ArrowDownLeft, ArrowUpRight, ArrowLeftRight, RotateCcw } from 'lucide-react';
-import Link from 'next/link';
+import { Search, ArrowDownLeft, ArrowUpRight, ArrowLeftRight, RotateCcw, AlertCircle } from 'lucide-react';
+
+const INBOUND_TX_TYPES = new Set(['receipt', 'adjustment_positive', 'transfer_in', 'transfer in']);
 
 export default function TransactionsLedgerPage() {
   const [transactions, setTransactions] = useState<InventoryTransaction[]>([]);
@@ -15,9 +16,12 @@ export default function TransactionsLedgerPage() {
   const [selectedFacility, setSelectedFacility] = useState<number | undefined>(undefined);
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     async function loadData() {
+      setIsLoading(true);
+      setLoadError(null);
       try {
         const [facs, txs] = await Promise.all([
           facilitiesApi.list(),
@@ -25,8 +29,8 @@ export default function TransactionsLedgerPage() {
         ]);
         setFacilities(facs);
         setTransactions(txs);
-      } catch (err) {
-        console.error('Failed to load transactions:', err);
+      } catch (err: any) {
+        setLoadError(err?.message || 'Failed to load bin-card transaction ledger.');
       } finally {
         setIsLoading(false);
       }
@@ -55,17 +59,19 @@ export default function TransactionsLedgerPage() {
             <ArrowUpRight className="w-3 h-3" /> Issue
           </Badge>
         );
+      case 'transfer_in':
       case 'transfer in':
+      case 'transfer_out':
       case 'transfer out':
         return (
           <Badge variant="info" className="gap-1">
-            <ArrowLeftRight className="w-3 h-3" /> {type}
+            <ArrowLeftRight className="w-3 h-3" /> {type.replace(/_/g, ' ')}
           </Badge>
         );
       default:
         return (
           <Badge variant="default" className="gap-1">
-            <RotateCcw className="w-3 h-3" /> {type}
+            <RotateCcw className="w-3 h-3" /> {type.replace(/_/g, ' ')}
           </Badge>
         );
     }
@@ -82,6 +88,13 @@ export default function TransactionsLedgerPage() {
           Immutable audit trail of all receipts, issues, lateral transfers, and inventory adjustments.
         </p>
       </div>
+
+      {loadError && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>{loadError}</span>
+        </div>
+      )}
 
       {/* Filter and Search Bar */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-white p-4 rounded-xl border border-slate-200/80 shadow-xs">
@@ -144,9 +157,15 @@ export default function TransactionsLedgerPage() {
                   </td>
                   <td className="px-6 py-3.5">{getTypeBadge(tx.transaction_type)}</td>
                   <td className="px-6 py-3.5 font-semibold">
-                    <span className={(tx.quantity ?? 0) > 0 ? 'text-emerald-600' : 'text-rose-600'}>
-                      {(tx.quantity ?? 0) > 0 ? `+${tx.quantity}` : (tx.quantity ?? 0)}
-                    </span>
+                    {(() => {
+                      const absQty = Math.abs(tx.quantity ?? 0);
+                      const isInbound = INBOUND_TX_TYPES.has((tx.transaction_type || '').toLowerCase());
+                      return (
+                        <span className={isInbound ? 'text-emerald-600' : 'text-rose-600'}>
+                          {isInbound ? `+${absQty}` : `-${absQty}`}
+                        </span>
+                      );
+                    })()}
                   </td>
                   <td className="px-6 py-3.5 font-bold text-slate-900">
                     {(tx.balance_after ?? 0).toLocaleString()}

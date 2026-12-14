@@ -108,8 +108,8 @@ export default function FacilitiesDirectoryPage() {
       try {
         const data = await facilitiesApi.list();
         setFacilities(data);
-      } catch (err) {
-        console.error('Failed to load facilities:', err);
+      } catch (err: any) {
+        setFeedback({ type: 'error', text: err?.message || 'Failed to load facilities directory.' });
       } finally {
         setIsLoading(false);
       }

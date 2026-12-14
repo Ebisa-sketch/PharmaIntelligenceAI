@@ -10,7 +10,7 @@ from app.core.exceptions import (
     EntityNotFoundException,
     UnauthorizedActionException,
 )
-from app.ml.redistribution_optimizer import MILPRedistributionOptimizer
+from app.ml.redistribution_optimizer import MILPRedistributionOptimizer, haversine_distance_km
 from app.ml.simulation_scenarios import RedistributionSimulator
 from app.models.audit_log import AuditLog
 from app.models.batch import Batch
@@ -24,6 +24,7 @@ from app.schemas.recommendation import (
     MathematicalProof,
     RedistributionDetailResponse,
     RedistributionOptimizationRun,
+    RedistributionRequest,
     RedistributionResponse,
     SimulationScenarioRequest,
     SimulationScenarioResponse,
@@ -93,6 +94,130 @@ class RedistributionService:
             raise EntityNotFoundException("Source or target facility no longer exists.")
         if not source_fac.is_active or not target_fac.is_active:
             raise UnauthorizedActionException("Cannot transfer stock involving inactive facilities.")
+        medicine = self.db.get(Medicine, rec.medicine_id)
+        if medicine and "cold" in (medicine.storage_requirement or "").lower():
+            if not target_fac.has_cold_chain or not source_fac.has_cold_chain:
+                raise UnauthorizedActionException(
+                    f"Cold-chain incompatibility: '{medicine.name}' requires 2-8C storage at both donor and recipient facilities."
+                )
+
+    def create_manual_recommendation(
+        self,
+        req_in: RedistributionRequest,
+        user_id: int,
+        ip_address: Optional[str] = None,
+    ) -> RedistributionDetailResponse:
+        """Creates a clinician-initiated Pending transfer proposal after validating donor stock and batch availability."""
+        if req_in.quantity_recommended <= 0:
+            raise DataQualityValidationError("Recommended transfer quantity must be greater than zero.")
+        if req_in.source_facility_id == req_in.target_facility_id:
+            raise UnauthorizedActionException("Source and target facilities must be distinct.")
+
+        priority_norm = (req_in.priority or "Medium").strip().capitalize()
+        if priority_norm not in ("High", "Medium", "Low"):
+            raise DataQualityValidationError(f"Invalid priority '{req_in.priority}'. Use High, Medium, or Low.")
+
+        rationale_clean = (req_in.rationale or "").strip()
+        if not rationale_clean:
+            raise DataQualityValidationError("Clinical transfer rationale cannot be empty.")
+
+        try:
+            source_fac = self.db.get(Facility, req_in.source_facility_id)
+            target_fac = self.db.get(Facility, req_in.target_facility_id)
+            if not source_fac or not target_fac:
+                raise EntityNotFoundException("Source or target facility not found.")
+            if not source_fac.is_active or not target_fac.is_active:
+                raise UnauthorizedActionException("Cannot propose transfers involving inactive facilities.")
+
+            medicine = self.db.get(Medicine, req_in.medicine_id)
+            if not medicine:
+                raise EntityNotFoundException(f"Medicine #{req_in.medicine_id} not found.")
+            if "cold" in (medicine.storage_requirement or "").lower() and (
+                not source_fac.has_cold_chain or not target_fac.has_cold_chain
+            ):
+                raise UnauthorizedActionException(
+                    f"Cold-chain incompatibility: '{medicine.name}' requires 2-8C storage unavailable at source or target facility."
+                )
+
+            donor_inv = lock_inventory_row(self.db, req_in.source_facility_id, req_in.medicine_id)
+            if not donor_inv or donor_inv.usable_stock + 1e-9 < req_in.quantity_recommended:
+                avail = donor_inv.usable_stock if donor_inv else 0.0
+                raise UnauthorizedActionException(
+                    f"Proposed quantity ({req_in.quantity_recommended:.1f}) exceeds donor usable stock ({avail:.1f})."
+                )
+
+            unit_cost = 25.0
+            today = date.today()
+            if req_in.batch_id is not None:
+                batch = lock_batch_row(self.db, req_in.batch_id)
+                if not batch:
+                    raise EntityNotFoundException(f"Batch #{req_in.batch_id} not found.")
+                if batch.facility_id != req_in.source_facility_id or batch.medicine_id != req_in.medicine_id:
+                    raise UnauthorizedActionException(
+                        f"Batch #{batch.id} does not belong to donor facility/medicine."
+                    )
+                if batch.status != "Active" or batch.expiry_date < today:
+                    raise UnauthorizedActionException(
+                        f"Cannot propose transfer for {batch.status} or expired batch #{batch.id}."
+                    )
+                other_reserved = get_reserved_batch_quantity(self.db, batch.id)
+                avail_batch = max(0.0, batch.quantity_remaining - other_reserved)
+                if avail_batch + 1e-9 < req_in.quantity_recommended:
+                    raise UnauthorizedActionException(
+                        f"Batch #{batch.id} only has {avail_batch:.1f} unreserved units available."
+                    )
+                if batch.unit_cost_etb and batch.unit_cost_etb > 0:
+                    unit_cost = float(batch.unit_cost_etb)
+
+            if source_fac.latitude and source_fac.longitude and target_fac.latitude and target_fac.longitude:
+                dist_km = haversine_distance_km(
+                    source_fac.latitude, source_fac.longitude, target_fac.latitude, target_fac.longitude
+                )
+            else:
+                dist_km = 50.0
+
+            est_cost = round(req_in.quantity_recommended * dist_km * 0.05, 2)
+            saved_val = round(req_in.quantity_recommended * unit_cost, 2)
+
+            rec = RedistributionRecommendation(
+                source_facility_id=req_in.source_facility_id,
+                target_facility_id=req_in.target_facility_id,
+                medicine_id=req_in.medicine_id,
+                batch_id=req_in.batch_id,
+                quantity_recommended=float(req_in.quantity_recommended),
+                transport_distance_km=dist_km,
+                estimated_transfer_cost_etb=est_cost,
+                prevented_wastage_cost_etb=saved_val,
+                status="Pending",
+                priority=priority_norm,
+                rationale=rationale_clean,
+            )
+            self.db.add(rec)
+            self.db.flush()
+            self.db.add(
+                AuditLog(
+                    user_id=user_id,
+                    action="CREATE_REDISTRIBUTION_PROPOSAL",
+                    entity_type="redistribution_recommendations",
+                    entity_id=str(rec.id),
+                    ip_address=ip_address,
+                    details=json.dumps(
+                        {
+                            "source_facility_id": rec.source_facility_id,
+                            "target_facility_id": rec.target_facility_id,
+                            "medicine_id": rec.medicine_id,
+                            "batch_id": rec.batch_id,
+                            "quantity_recommended": rec.quantity_recommended,
+                            "priority": rec.priority,
+                        }
+                    ),
+                )
+            )
+            self.db.commit()
+            return self.get_recommendation_detail(rec.id)
+        except Exception:
+            self.db.rollback()
+            raise
 
     def _get_approved_batch_reservations_map(self) -> Dict[int, float]:
         rows = self.db.execute(
@@ -144,6 +269,7 @@ class RedistributionService:
                 "region": f.region,
                 "latitude": f.latitude,
                 "longitude": f.longitude,
+                "has_cold_chain": f.has_cold_chain,
             }
             for f in facilities
         ]
@@ -152,6 +278,7 @@ class RedistributionService:
                 "id": m.id,
                 "name": m.name,
                 "category": m.category,
+                "storage_requirement": m.storage_requirement,
                 "minimum_stock_level": m.minimum_stock_level,
                 "lead_time_days": m.lead_time_days,
             }

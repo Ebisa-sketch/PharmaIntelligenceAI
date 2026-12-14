@@ -126,6 +126,12 @@ class MILPRedistributionOptimizer:
             if donor_surplus <= 0:
                 continue
 
+            med_info = med_map.get(m_id, {})
+            requires_cold_chain = "cold" in str(med_info.get("storage_requirement", "Ambient")).lower()
+            donor_fac = fac_map.get(i, {})
+            if requires_cold_chain and not donor_fac.get("has_cold_chain", True):
+                continue
+
             exp_date = b["expiry_date"]
             if isinstance(exp_date, str):
                 exp_date = date.fromisoformat(exp_date)
@@ -135,6 +141,8 @@ class MILPRedistributionOptimizer:
                 continue
 
             for j in [f["id"] for f in facilities if f["id"] != i]:
+                if requires_cold_chain and not fac_map.get(j, {}).get("has_cold_chain", True):
+                    continue
                 deficit = deficits.get((j, m_id), 0.0)
                 if deficit <= 0:
                     continue

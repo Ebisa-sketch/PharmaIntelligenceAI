@@ -31,6 +31,7 @@ class Facility(Base, TimestampMixin):
     latitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     longitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     storage_capacity_m3: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    has_cold_chain: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     users: Mapped[List["User"]] = relationship("User", back_populates="facility")

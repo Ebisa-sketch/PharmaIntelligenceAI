@@ -515,6 +515,7 @@ export const inventoryApi = {
         current_quantity: item.current_stock ?? item.current_quantity ?? 0,
         allocated_quantity: item.reserved_stock ?? item.allocated_quantity ?? 0,
         available_quantity: item.usable_stock ?? item.available_quantity ?? (item.current_stock ?? 0) - (item.reserved_stock ?? 0),
+        quarantine_quantity: item.quarantine_stock ?? item.quarantine_quantity ?? 0,
         reorder_level: item.reorder_level ?? 1200,
         lead_time_days: item.lead_time_days ?? 25,
         stock_status: item.stock_status || (item.current_stock === 0 ? 'Stockout' : (item.current_stock < 1000 ? 'Understocked' : 'Adequate')),
@@ -1369,6 +1370,43 @@ export const redistributionApi = {
     }));
   },
 
+  async createManualProposal(payload: {
+    source_facility_id: number;
+    target_facility_id: number;
+    medicine_id: number;
+    batch_id?: number;
+    quantity_recommended: number;
+    priority?: string;
+    rationale: string;
+  }): Promise<RedistributionProposal> {
+    const item = await apiRequest<any>('/redistribution/recommendations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return {
+      id: item.id,
+      source_facility_id: item.source_facility_id,
+      source_facility_name: item.source_facility_name || `Facility #${item.source_facility_id}`,
+      target_facility_id: item.target_facility_id,
+      target_facility_name: item.target_facility_name || `Facility #${item.target_facility_id}`,
+      medicine_id: item.medicine_id,
+      medicine_name: item.medicine_name || 'Essential Medicine',
+      medicine_code: item.medicine_code || `MED-${item.medicine_id}`,
+      batch_id: item.batch_id ?? payload.batch_id ?? 1,
+      batch_number: item.batch_number || 'N/A',
+      recommended_quantity: item.quantity_recommended ?? payload.quantity_recommended,
+      distance_km: item.transport_distance_km ?? 0,
+      transport_cost_etb: item.estimated_transfer_cost_etb ?? 0,
+      net_value_saved_etb: item.prevented_wastage_cost_etb ?? 0,
+      priority: item.priority || payload.priority || 'Medium',
+      status: item.status || 'Pending',
+      created_at: item.created_at || new Date().toISOString(),
+      shelf_life_viable: true,
+      donor_safety_stock_protected: true,
+      recipient_deficit_resolved: true,
+    };
+  },
+
   async approve(
     id: number,
     rationale?: string,
@@ -1852,24 +1890,52 @@ export const settingsApi = {
   },
 };
 
+async function uploadMultipart<T>(endpoint: string, formData: FormData): Promise<T> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {};
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  const res = await fetch(`${API_BASE_URL}${endpoint}`, {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: formData,
+  });
+  if (!res.ok) {
+    let errMsg = `Upload failed with status ${res.status}`;
+    try {
+      const errBody = await res.json();
+      errMsg = errBody.detail || errBody.message || errMsg;
+    } catch {
+      // ignore non-JSON error
+    }
+    throw new Error(errMsg);
+  }
+  return await res.json();
+}
+
+export interface ImportExecutionResponse {
+  import_id?: number;
+  filename?: string;
+  total_rows?: number;
+  valid_rows?: number;
+  rejected_rows?: number;
+  rows_processed?: number;
+  dq_score?: number;
+  status?: string;
+  idempotent_replay?: boolean;
+  issues_count?: number;
+  message?: string;
+}
+
 export const importsApi = {
   async previewFile(file: File): Promise<IngestionPreviewResult> {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('preview_limit', '5');
 
-    const token = getStoredToken();
-    const headers: Record<string, string> = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-
     try {
-      const res = await fetch(`${API_BASE_URL}/imports/preview`, {
-        method: 'POST',
-        headers,
-        body: formData,
-      });
-      if (!res.ok) throw new Error(`Preview failed with status ${res.status}`);
-      return await res.json();
+      return await uploadMultipart<IngestionPreviewResult>('/imports/preview', formData);
     } catch (err) {
       assertOfflineAllowed(err);
       return {
@@ -1920,32 +1986,44 @@ export const importsApi = {
     }
   },
 
-  async importBatches(
-    facilityId: number,
-    file: File
-  ): Promise<{ message: string; rows_processed: number; dq_score: number }> {
+  async importBatches(facilityId: number, file: File): Promise<ImportExecutionResponse> {
     const formData = new FormData();
     formData.append('facility_id', String(facilityId));
     formData.append('file', file);
 
-    const token = getStoredToken();
-    const headers: Record<string, string> = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-
     try {
-      const res = await fetch(`${API_BASE_URL}/imports/inventory-batches`, {
-        method: 'POST',
-        headers,
-        body: formData,
-      });
-      if (!res.ok) throw new Error(`Import failed with status ${res.status}`);
-      return await res.json();
+      return await uploadMultipart<ImportExecutionResponse>('/imports/inventory-batches', formData);
     } catch (err) {
       assertOfflineAllowed(err);
       return {
         message: 'Successfully ingested stock batch ledger.',
+        valid_rows: 42,
         rows_processed: 42,
+        rejected_rows: 0,
+        total_rows: 42,
         dq_score: 95.2,
+        status: 'COMPLETED',
+      };
+    }
+  },
+
+  async importTransactions(facilityId: number, file: File): Promise<ImportExecutionResponse> {
+    const formData = new FormData();
+    formData.append('facility_id', String(facilityId));
+    formData.append('file', file);
+
+    try {
+      return await uploadMultipart<ImportExecutionResponse>('/imports/transactions', formData);
+    } catch (err) {
+      assertOfflineAllowed(err);
+      return {
+        message: 'Successfully ingested bin-card transactions ledger.',
+        valid_rows: 36,
+        rows_processed: 36,
+        rejected_rows: 0,
+        total_rows: 36,
+        dq_score: 97.2,
+        status: 'COMPLETED',
       };
     }
   },

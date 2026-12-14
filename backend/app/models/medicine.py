@@ -32,6 +32,7 @@ class Medicine(Base, TimestampMixin):
     unit_of_measure: Mapped[str] = mapped_column(String(50), nullable=False)
     is_essential: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     vital_classification: Mapped[str] = mapped_column(String(20), default="Essential", nullable=False)  # VEN classification: Vital, Essential, Non-essential
+    storage_requirement: Mapped[str] = mapped_column(String(50), default="Ambient", nullable=False)  # Ambient, Cold_Chain_2_8C
     minimum_stock_level: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     reorder_point: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     lead_time_days: Mapped[int] = mapped_column(Integer, default=30, nullable=False)

@@ -6,6 +6,7 @@ from app.database.session import get_db
 from app.services.redistribution_service import RedistributionService
 from app.schemas.recommendation import (
     RedistributionOptimizationRun,
+    RedistributionRequest,
     RedistributionResponse,
     RedistributionDetailResponse,
     RedistributionStatusUpdate,
@@ -78,6 +79,32 @@ def list_recommendations(
         priority=priority,
         skip=skip,
         limit=limit,
+    )
+
+
+@router.post(
+    "/recommendations",
+    response_model=RedistributionDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create manual transfer proposal",
+)
+def create_manual_recommendation(
+    req_in: RedistributionRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacy_manager"])),
+):
+    """Creates a Pending transfer proposal for a specific donor batch and destination facility."""
+    if not has_cross_facility_access(current_user) and current_user.facility_id != req_in.source_facility_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: you can only propose outbound transfers from your own facility.",
+        )
+    service = RedistributionService(db)
+    return service.create_manual_recommendation(
+        req_in=req_in,
+        user_id=current_user.id,
+        ip_address=get_client_ip(request),
     )
 
 

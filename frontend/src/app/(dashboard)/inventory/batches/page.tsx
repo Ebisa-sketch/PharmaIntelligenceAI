@@ -45,8 +45,8 @@ export default function BatchesPage() {
         setFacilities(facs);
         setMedicines(meds);
         setBatches(bList);
-      } catch (err) {
-        console.error('Failed to load batches:', err);
+      } catch (err: any) {
+        setFeedback({ type: 'error', text: err?.message || 'Failed to load batch lots.' });
       } finally {
         setIsLoading(false);
       }

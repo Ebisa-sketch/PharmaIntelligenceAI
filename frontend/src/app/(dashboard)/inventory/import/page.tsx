@@ -27,6 +27,7 @@ import {
 export default function InventoryImportPage() {
   const [facilities, setFacilities] = useState<Facility[]>([]);
   const [selectedFacilityId, setSelectedFacilityId] = useState<number>(1);
+  const [importMode, setImportMode] = useState<'batches' | 'transactions'>('batches');
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<IngestionPreviewResult | null>(null);
   const [history, setHistory] = useState<DataImportRecord[]>([]);
@@ -53,8 +54,8 @@ export default function InventoryImportPage() {
       setFacilities(facs);
       if (facs.length > 0) setSelectedFacilityId(facs[0].id);
       setHistory(importHistory);
-    } catch {
-      // Fallbacks in client
+    } catch (err: any) {
+      setUploadError(err?.message || 'Failed to load facilities or import history.');
     } finally {
       setIsLoading(false);
     }
@@ -88,10 +89,23 @@ export default function InventoryImportPage() {
     setUploadSuccess(null);
     setUploadError(null);
     try {
-      const res = await importsApi.importBatches(selectedFacilityId, file);
-      setUploadSuccess(`Successfully ingested ${res.rows_processed || 42} batch records! Quality index score: ${res.dq_score || 95.2}%.`);
-      
-      // Refresh history
+      const res =
+        importMode === 'batches'
+          ? await importsApi.importBatches(selectedFacilityId, file)
+          : await importsApi.importTransactions(selectedFacilityId, file);
+
+      if (res.idempotent_replay) {
+        setUploadSuccess(res.message || 'Duplicate file checksum skipped (idempotent replay).');
+      } else {
+        const processed = res.valid_rows ?? res.rows_processed ?? 0;
+        const rejected = res.rejected_rows ?? 0;
+        const dqScore = res.dq_score ?? 100;
+        setUploadSuccess(
+          `Ingested ${processed} valid ${importMode === 'batches' ? 'batch' : 'transaction'} records` +
+            `${rejected > 0 ? ` (${rejected} rejected)` : ''}! Quality index score: ${dqScore}%.`
+        );
+      }
+
       const updatedHistory = await importsApi.listImports();
       setHistory(updatedHistory);
       setFile(null);
@@ -109,16 +123,15 @@ export default function InventoryImportPage() {
 
     if (type === 'batches') {
       csvContent =
-        'facility_code,medicine_code,batch_number,manufacturing_date,expiry_date,quantity_initial,quantity_remaining,unit_cost_etb,status\n' +
-        'ETH-ADD-TASH,MED-AMX-500,AMX-2024-001,2024-03-01,2026-12-15,1000,420,24.50,Active\n' +
-        'ETH-ADD-TASH,MED-ALU-20120,ALU-2024-089,2024-01-10,2027-01-10,3000,2600,42.00,Active\n' +
-        'ETH-ADD-SPHMMC,MED-CIP-500,CIP-2024-045,2024-05-15,2026-11-28,1500,1100,31.00,Active\n';
+        'medicine_code,batch_number,expiry_date,quantity,unit_cost_etb\n' +
+        'MED-AMX-500,AMX-2026-001,2027-12-15,420,24.50\n' +
+        'MED-ALU-20120,ALU-2026-089,2028-01-10,2600,42.00\n';
       filename = 'ethiopian_health_batches_template.csv';
     } else {
       csvContent =
-        'facility_code,medicine_code,batch_number,transaction_type,quantity,transaction_date,reference_number,notes\n' +
-        'ETH-ADD-TASH,MED-AMX-500,AMX-2024-001,Receipt,1000,2024-03-05,REC-2024-0811,EPSS central depot delivery\n' +
-        'ETH-ADD-TASH,MED-AMX-500,AMX-2024-001,Issue,-580,2024-08-14,ISS-2024-0942,Dispensed to outpatient pharmacy\n';
+        'medicine_code,batch_number,transaction_type,quantity,transaction_date,reference_number,notes\n' +
+        'MED-AMX-500,AMX-2026-001,RECEIPT,1000,2026-03-05,REC-2026-0811,EPSS central depot delivery\n' +
+        'MED-AMX-500,AMX-2026-001,ISSUE,580,2026-08-14,ISS-2026-0942,Dispensed to outpatient pharmacy\n';
       filename = 'ethiopian_health_transactions_template.csv';
     }
 
@@ -230,13 +243,52 @@ export default function InventoryImportPage() {
                 </div>
               </div>
 
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                  Ledger Ingestion Type
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setImportMode('batches')}
+                    className={`py-2 px-3 rounded-lg border font-semibold transition-colors ${
+                      importMode === 'batches'
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    Inventory Batches
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setImportMode('transactions')}
+                    className={`py-2 px-3 rounded-lg border font-semibold transition-colors ${
+                      importMode === 'transactions'
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    Bin-Card Ledger
+                  </button>
+                </div>
+              </div>
+
               <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1.5">
                 <div className="font-semibold text-slate-800">Supported Ingestion Formats:</div>
                 <ul className="text-slate-600 space-y-1 list-disc pl-4 text-[11px]">
-                  <li>Comma Separated Values (.csv)</li>
-                  <li>Microsoft Excel (.xlsx, .xls)</li>
+                  <li>Comma Separated Values (.csv) or Excel (.xlsx, .xls)</li>
                   <li>UTF-8 or ASCII encoding required</li>
-                  <li>Mandatory fields: <code>medicine_code</code>, <code>batch_number</code>, <code>expiry_date</code></li>
+                  <li>
+                    {importMode === 'batches' ? (
+                      <>
+                        Batch fields: <code>medicine_code</code>, <code>batch_number</code>, <code>expiry_date</code>, <code>quantity</code>
+                      </>
+                    ) : (
+                      <>
+                        Ledger fields: <code>medicine_code</code>, <code>transaction_type</code>, <code>quantity &gt; 0</code>, <code>transaction_date</code>
+                      </>
+                    )}
+                  </li>
                 </ul>
               </div>
             </div>

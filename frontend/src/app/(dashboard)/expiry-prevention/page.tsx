@@ -37,6 +37,8 @@ export default function ExpiryPreventionPage() {
   const [transferQty, setTransferQty] = useState<number>(100);
   const [isSubmittingTransfer, setIsSubmittingTransfer] = useState(false);
   const [transferSuccessMsg, setTransferSuccessMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isReconciling, setIsReconciling] = useState(false);
 
   useEffect(() => {
     async function loadMeta() {
@@ -46,8 +48,8 @@ export default function ExpiryPreventionPage() {
         if (facs.length > 1) {
           setTargetFacilityId(facs.find((f) => f.id !== selectedFacility)?.id || facs[1].id);
         }
-      } catch (err) {
-        console.error('Failed to load facilities:', err);
+      } catch (err: any) {
+        setErrorMsg(err?.message || 'Failed to load facilities.');
       }
     }
     loadMeta();
@@ -56,14 +58,15 @@ export default function ExpiryPreventionPage() {
   useEffect(() => {
     async function loadExpiry() {
       setIsLoading(true);
+      setErrorMsg(null);
       try {
         const data = await expiryApi.getFacilityRisks(
           selectedFacility,
           selectedRiskLevel === 'All' ? undefined : selectedRiskLevel
         );
         setExpiryRisks(data);
-      } catch (err) {
-        console.error('Failed to load expiry risks:', err);
+      } catch (err: any) {
+        setErrorMsg(err?.message || 'Failed to load expiry risk analysis.');
       } finally {
         setIsLoading(false);
       }
@@ -72,6 +75,7 @@ export default function ExpiryPreventionPage() {
   }, [selectedFacility, selectedRiskLevel]);
 
   const handleOpenTransferModal = (item: ExpiryRiskItem) => {
+    setErrorMsg(null);
     setSelectedBatch(item);
     setTransferQty(item.projected_unused_stock > 0 ? item.projected_unused_stock : Math.min(item.current_quantity, 100));
     const otherFac = facilities.find((f) => f.id !== selectedFacility);
@@ -81,24 +85,52 @@ export default function ExpiryPreventionPage() {
   const handleConfirmTransfer = async () => {
     if (!selectedBatch) return;
     setIsSubmittingTransfer(true);
+    setErrorMsg(null);
     try {
-      // Run targeted MILP optimization to generate and persist transfer proposal
-      await redistributionApi.runOptimization({
-        max_distance_km: 400,
-        min_expiry_months: 1,
+      const created = await redistributionApi.createManualProposal({
+        source_facility_id: selectedFacility,
+        target_facility_id: targetFacilityId,
+        medicine_id: selectedBatch.medicine_id,
+        batch_id: selectedBatch.batch_id,
+        quantity_recommended: Number(transferQty),
+        priority: selectedBatch.risk_level === 'Critical' ? 'High' : 'Medium',
+        rationale: `FEFO expiry prevention transfer for batch ${selectedBatch.batch_number} (expires ${selectedBatch.expiry_date}).`,
       });
 
       const donorName = facilities.find((f) => f.id === selectedFacility)?.name || 'Donor Facility';
       const targetName = facilities.find((f) => f.id === targetFacilityId)?.name || 'Recipient Facility';
 
       setTransferSuccessMsg(
-        `Lateral transfer order formulated: ${transferQty.toLocaleString()} units of ${selectedBatch.medicine_name} (Lot: ${selectedBatch.batch_number}) from ${donorName} to ${targetName}. Routed to Approvals queue.`
+        `Proposal #${created.id} created: ${transferQty.toLocaleString()} units of ${selectedBatch.medicine_name} (Lot: ${selectedBatch.batch_number}) from ${donorName} to ${targetName}. Routed to Approvals queue.`
       );
       setSelectedBatch(null);
-    } catch (err) {
-      console.error('Transfer proposal submission failed:', err);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Transfer proposal submission failed.');
     } finally {
       setIsSubmittingTransfer(false);
+    }
+  };
+
+  const handleReconcileExpired = async () => {
+    setIsReconciling(true);
+    setErrorMsg(null);
+    setTransferSuccessMsg(null);
+    try {
+      const summary = await expiryApi.reconcile(selectedFacility);
+      const data = await expiryApi.getFacilityRisks(
+        selectedFacility,
+        selectedRiskLevel === 'All' ? undefined : selectedRiskLevel
+      );
+      setExpiryRisks(data);
+      setTransferSuccessMsg(
+        summary.batches_expired > 0
+          ? `Reconciled ${summary.batches_expired} expired batch(es) (${summary.units_expired} units written off, ${summary.recommendations_cancelled} stale proposal(s) cancelled).`
+          : 'No active past-expiry batches found requiring reconciliation.'
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to reconcile expired batches.');
+    } finally {
+      setIsReconciling(false);
     }
   };
 
@@ -145,7 +177,16 @@ export default function ExpiryPreventionPage() {
             Simulates consumption burn-down under FEFO to forecast Projected Unused Stock at Expiry (PUSE) and financial loss.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleReconcileExpired}
+            isLoading={isReconciling}
+          >
+            <AlertTriangle className="w-3.5 h-3.5 mr-1.5" />
+            Reconcile Expired Lots
+          </Button>
           <Link href="/redistribution/recommendations">
             <Button variant="primary" size="sm">
               <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
@@ -154,6 +195,18 @@ export default function ExpiryPreventionPage() {
           </Link>
         </div>
       </div>
+
+      {errorMsg && (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-center justify-between shadow-xs">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          <button type="button" onClick={() => setErrorMsg(null)} className="text-rose-700 hover:text-rose-900">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {transferSuccessMsg && (
         <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between shadow-xs">
