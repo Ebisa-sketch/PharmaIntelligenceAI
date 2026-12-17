@@ -4,7 +4,8 @@ import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { dataQualityApi, facilitiesApi } from '@/lib/api';
+import { dataQualityApi, facilitiesApi, importsApi } from '@/lib/api';
+import { useAuth } from '@/hooks/useAuth';
 import { DataQualityScorecard, DataQualityIssue, Facility } from '@/types';
 import {
   CheckCircle2,
@@ -20,17 +21,27 @@ import {
 import Link from 'next/link';
 
 export default function DataQualityPage() {
+  const { user } = useAuth();
   const [facilities, setFacilities] = useState<Facility[]>([]);
-  const [selectedFacility, setSelectedFacility] = useState<number>(1);
+  const [selectedFacility, setSelectedFacility] = useState<number>(user?.facility_id ?? 1);
   const [scorecard, setScorecard] = useState<DataQualityScorecard | null>(null);
   const [issues, setIssues] = useState<DataQualityIssue[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Upload state
   const [dragActive, setDragActive] = useState(false);
+  const [selectedFileObj, setSelectedFileObj] = useState<File | null>(null);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [isCommitting, setIsCommitting] = useState(false);
+  const [commitSuccess, setCommitSuccess] = useState<string | null>(null);
   const [previewResult, setPreviewResult] = useState<any | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (user?.facility_id && !['admin', 'system_admin', 'regional_manager', 'regional_supply_chain_manager', 'data_analyst', 'auditor'].includes(user.role || '')) {
+      setSelectedFacility(user.facility_id);
+    }
+  }, [user]);
 
   useEffect(() => {
     async function loadData() {
@@ -66,29 +77,61 @@ export default function DataQualityPage() {
     e.preventDefault();
     setDragActive(false);
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      handleSimulateUpload(e.dataTransfer.files[0].name);
+      handleRealPreview(e.dataTransfer.files[0]);
     }
   };
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
-      handleSimulateUpload(e.target.files[0].name);
+      handleRealPreview(e.target.files[0]);
     }
   };
 
-  const handleSimulateUpload = (fileName: string) => {
-    setUploadStatus(`Analyzing ${fileName}...`);
-    setTimeout(() => {
-      setUploadStatus(null);
+  const handleRealPreview = async (fileObj: File) => {
+    setSelectedFileObj(fileObj);
+    setActionError(null);
+    setCommitSuccess(null);
+    setPreviewResult(null);
+    setUploadStatus(`Validating ${fileObj.name}...`);
+    try {
+      const res = await importsApi.previewFile(fileObj);
       setPreviewResult({
-        fileName,
-        rowCount: 450,
-        validRows: 442,
-        anomaliesDetected: 8,
-        inferredFormat: 'EPSS Standard Batch Export (XLSX)',
-        dqiScore: 98.2,
+        fileName: res.filename || fileObj.name,
+        rowCount: res.total_rows,
+        validRows: res.estimated_valid_rows,
+        anomaliesDetected: res.estimated_rejected_rows,
+        inferredFormat: `${(fileObj.name.split('.').pop() || 'CSV').toUpperCase()} (${(res.detected_headers || []).length} columns)`,
+        dqiScore: res.preliminary_dq_score,
       });
-    }, 1200);
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to validate uploaded file.');
+    } finally {
+      setUploadStatus(null);
+    }
+  };
+
+  const handleCommitIngestion = async () => {
+    if (!selectedFileObj) return;
+    setIsCommitting(true);
+    setActionError(null);
+    setCommitSuccess(null);
+    try {
+      const res = await importsApi.importBatches(selectedFacility, selectedFileObj);
+      setCommitSuccess(
+        res.message ||
+          `Ingested ${res.valid_rows ?? 0} valid rows (${res.rejected_rows ?? 0} rejected, DQI ${res.dq_score ?? 100}%).`
+      );
+      const [sc, iss] = await Promise.all([
+        dataQualityApi.getAssessment(selectedFacility),
+        dataQualityApi.listIssues(selectedFacility),
+      ]);
+      setScorecard(sc);
+      setIssues(iss);
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to commit ingestion.');
+    } finally {
+      setIsCommitting(false);
+    }
   };
 
   const dimensions = scorecard?.dimensions
@@ -237,7 +280,7 @@ export default function DataQualityPage() {
               </span>
               <input
                 type="file"
-                accept=".csv,.xlsx"
+                accept=".csv,.tsv,.xlsx,.xls"
                 className="hidden"
                 onChange={handleFileSelect}
               />
@@ -258,15 +301,20 @@ export default function DataQualityPage() {
             <div>
               <div className="font-semibold text-emerald-900 text-xs flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                Pre-Flight Validation Succeeded: {previewResult.fileName}
+                Pre-Flight Validation Succeeded: {previewResult.fileName} (DQI {previewResult.dqiScore?.toFixed(1)}%)
               </div>
               <div className="text-[11px] text-emerald-700 mt-1">
-                Detected {previewResult.rowCount} rows ({previewResult.validRows} valid, {previewResult.anomaliesDetected} non-blocking warnings). Format: {previewResult.inferredFormat}.
+                Detected {previewResult.rowCount} rows ({previewResult.validRows} valid, {previewResult.anomaliesDetected} rejected/warnings). Format: {previewResult.inferredFormat}.
               </div>
             </div>
-            <Button variant="success" size="sm">
+            <Button variant="success" size="sm" onClick={handleCommitIngestion} isLoading={isCommitting}>
               Commit Ingestion &rarr;
             </Button>
+          </div>
+        )}
+        {commitSuccess && (
+          <div className="mt-3 p-3 rounded-xl border border-blue-200 bg-blue-50 text-xs text-blue-900">
+            {commitSuccess}
           </div>
         )}
       </Card>

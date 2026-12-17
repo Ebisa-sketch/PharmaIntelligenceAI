@@ -845,7 +845,7 @@ export const dataQualityApi = {
   async resolveIssue(id: number, resolutionNote: string): Promise<DataQualityIssue> {
     return await apiRequest<DataQualityIssue>(`/data-quality/issues/${id}/resolve`, {
       method: 'PATCH',
-      body: JSON.stringify({ resolution_note: resolutionNote }),
+      body: JSON.stringify({ resolution_notes: resolutionNote }),
     });
   },
 };

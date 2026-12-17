@@ -18,7 +18,7 @@ from app.schemas.data_import import DataImportResponse, DataImportDetailResponse
 router = APIRouter()
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB hard cap per import file
-ALLOWED_IMPORT_EXTENSIONS = {".csv", ".xlsx", ".xls"}
+ALLOWED_IMPORT_EXTENSIONS = {".csv", ".tsv", ".xlsx", ".xls"}
 
 
 async def _read_and_validate_upload(file: UploadFile, default_name: str) -> tuple[bytes, str]:
@@ -27,7 +27,7 @@ async def _read_and_validate_upload(file: UploadFile, default_name: str) -> tupl
     if ext not in ALLOWED_IMPORT_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported file extension '{ext}'. Allowed formats: CSV, XLSX, XLS.",
+            detail=f"Unsupported file extension '{ext}'. Allowed formats: CSV, TSV, XLSX, XLS.",
         )
     content = await file.read(MAX_UPLOAD_BYTES + 1)
     if not content:

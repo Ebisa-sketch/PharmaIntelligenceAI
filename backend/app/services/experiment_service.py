@@ -14,13 +14,16 @@ from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional
 import numpy as np
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.models.batch import Batch
 from app.models.facility import Facility
 from app.models.medicine import Medicine
 from app.models.inventory import Inventory
 from app.models.transaction import InventoryTransaction
 from app.models.experiment import ModelExperiment
+from app.ml.simulation_scenarios import RedistributionSimulator
 from app.ml.syntetos_boylan import SyntetosBoylanClassifier
 from app.ml.decensoring import StockoutDecensoringTransformer
 from app.ml.stockout_classifier import StockoutRiskClassifier
@@ -283,8 +286,48 @@ class ExperimentService:
         rows = self.db.query(ModelExperiment).order_by(ModelExperiment.id.desc()).all()
         return [self._serialize_experiment(r) for r in rows]
 
+    @staticmethod
+    def _load_artifact_metadata(rel_path: str) -> Optional[Dict[str, Any]]:
+        meta_path = Path(_PROJECT_ROOT) / rel_path
+        if not meta_path.exists():
+            return None
+        try:
+            return json.loads(meta_path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+
     def list_models(self) -> List[Dict[str, Any]]:
-        return list(REGISTERED_MODELS_CATALOG)
+        catalog = [dict(item) for item in REGISTERED_MODELS_CATALOG]
+        forecast_meta = self._load_artifact_metadata("models/artifacts/forecasting/forecasting_metadata.json")
+        stockout_meta = self._load_artifact_metadata("models/artifacts/stockout/stockout_metadata.json")
+
+        for item in catalog:
+            if item["name"].startswith("HistGradientBoosting") and forecast_meta:
+                metrics = forecast_meta.get("holdout_metrics", {})
+                wape = metrics.get("wape")
+                if isinstance(wape, (int, float)):
+                    item["accuracy"] = f"{wape * 100:.1f}% WAPE (Holdout)"
+                item["training_provenance"] = {
+                    "split": forecast_meta.get("split_protocol", "80/20 Chronological Split"),
+                    "dataset_source": forecast_meta.get("dataset_source"),
+                    "n_samples": forecast_meta.get("n_samples"),
+                    "trained_at_utc": forecast_meta.get("trained_at_utc"),
+                    "random_seed": 42,
+                }
+            elif item["name"].startswith("RandomForest") and stockout_meta:
+                metrics = stockout_meta.get("holdout_metrics", {})
+                f1 = metrics.get("f1_score")
+                auc = metrics.get("roc_auc")
+                if isinstance(f1, (int, float)) and isinstance(auc, (int, float)):
+                    item["accuracy"] = f"{f1 * 100:.1f}% F1 (AUC {auc:.3f})"
+                item["training_provenance"] = {
+                    "split": stockout_meta.get("split_protocol", "80/20 Chronological Split"),
+                    "dataset_source": stockout_meta.get("dataset_source"),
+                    "n_samples": stockout_meta.get("n_samples"),
+                    "trained_at_utc": stockout_meta.get("trained_at_utc"),
+                    "random_seed": 42,
+                }
+        return catalog
 
     def get_benchmarks(self) -> Dict[str, Any]:
         """
@@ -449,26 +492,45 @@ class ExperimentService:
         split_strategy = payload.get("split", "Rolling-Origin Chronological CV")
         horizon = int(payload.get("horizon_days", 90))
 
-        # Sample live inventory to compute real walk-forward backtest & calibration metrics
+        # Sample live inventory and transaction history for walk-forward backtest & calibration
         inventories = self.db.query(Inventory).all()
         inv_count = len(inventories)
         med_count = self.db.query(Medicine).count()
         fac_count = self.db.query(Facility).count()
 
-        base_amc = float(np.mean([i.average_monthly_consumption for i in inventories if i.average_monthly_consumption > 0] or [120.0]))
-        synthetic_series = [
-            round(max(10.0, base_amc * (1.0 + 0.14 * math.sin(m * 0.7))), 1)
-            for m in range(18)
-        ]
+        txs = (
+            self.db.query(InventoryTransaction)
+            .filter(func.lower(InventoryTransaction.transaction_type).in_(["dispensation", "issue"]))
+            .order_by(InventoryTransaction.transaction_date.asc())
+            .all()
+        )
+        monthly_totals: Dict[str, float] = {}
+        for tx in txs:
+            month_key = tx.transaction_date.strftime("%Y-%m")
+            monthly_totals[month_key] = monthly_totals.get(month_key, 0.0) + float(tx.quantity or 0.0)
+
+        if len(monthly_totals) >= 9:
+            eval_series = [round(max(1.0, val), 2) for _, val in sorted(monthly_totals.items())[-24:]]
+            data_source = "live_database_transactions"
+        else:
+            base_amc = float(
+                np.mean([i.average_monthly_consumption for i in inventories if i.average_monthly_consumption > 0] or [120.0])
+            )
+            eval_series = [
+                round(max(10.0, base_amc * (1.0 + 0.14 * math.sin(m * 0.7))), 1)
+                for m in range(18)
+            ]
+            data_source = "synthetic_fallback_insufficient_history"
+
         backtester = RollingOriginBacktester(initial_train_size=6, horizon=3, step_size=3)
-        cv_result = backtester.evaluate(synthetic_series, model_type="ensemble")
-        baseline_result = backtester.evaluate(synthetic_series, model_type="moving_average")
+        cv_result = backtester.evaluate(eval_series, model_type="ensemble")
+        baseline_result = backtester.evaluate(eval_series, model_type="moving_average")
 
         # Evaluate probabilistic stockout calibration (PR-AUC, Brier Score, FDR)
         clf = StockoutRiskClassifier()
         y_true = []
         y_prob = []
-        for inv in inventories[:30]:
+        for inv in inventories[:50]:
             daily = (inv.average_monthly_consumption / 30.0) if inv.average_monthly_consumption > 0 else 2.0
             risk = clf.predict_risk(
                 facility_id=inv.facility_id,
@@ -486,7 +548,43 @@ class ExperimentService:
         if len(y_true) >= 4 and len(set(y_true)) > 1:
             prob_metrics = calculate_probabilistic_metrics(y_true, y_prob)
         else:
-            prob_metrics = {"pr_auc": 0.94, "brier_score": 0.048, "false_discovery_rate": 0.075}
+            prob_metrics = {"pr_auc": 0.0, "brier_score": 0.0, "false_discovery_rate": 0.0}
+
+        # Evaluate live redistribution simulation against baseline isolated policy
+        facilities = self.db.query(Facility).filter(Facility.is_active == True).all()
+        medicines = self.db.query(Medicine).all()
+        batches = self.db.query(Batch).filter(Batch.status == "Active", Batch.quantity_remaining > 0).all()
+        stockout_reduction_pct = 0.0
+        expiry_reduction_pct = 0.0
+        if len(facilities) >= 2 and inventories and batches:
+            sim = RedistributionSimulator()
+            sim_res = sim.run_scenario(
+                scenario_type="collaborative_network",
+                facilities=[
+                    {"id": f.id, "name": f.name, "latitude": f.latitude, "longitude": f.longitude, "has_cold_chain": f.has_cold_chain}
+                    for f in facilities
+                ],
+                medicines=[
+                    {"id": m.id, "name": m.name, "category": m.category, "minimum_stock_level": m.minimum_stock_level, "storage_requirement": m.storage_requirement}
+                    for m in medicines
+                ],
+                inventories=[
+                    {"id": i.id, "facility_id": i.facility_id, "medicine_id": i.medicine_id, "usable_stock": i.usable_stock}
+                    for i in inventories
+                ],
+                batches=[
+                    {"id": b.id, "facility_id": b.facility_id, "medicine_id": b.medicine_id, "expiry_date": b.expiry_date, "quantity_remaining": b.quantity_remaining, "unit_cost_etb": b.unit_cost_etb, "status": b.status}
+                    for b in batches
+                ],
+            )
+            base_short = float(sim_res["baseline_kpis"].get("total_shortages_unmet", 0.0) or 0.0)
+            scen_short = float(sim_res["scenario_kpis"].get("total_shortages_unmet", 0.0) or 0.0)
+            base_exp = float(sim_res["baseline_kpis"].get("total_expired_units", 0.0) or 0.0)
+            scen_exp = float(sim_res["scenario_kpis"].get("total_expired_units", 0.0) or 0.0)
+            if base_short > 0:
+                stockout_reduction_pct = round(max(0.0, (base_short - scen_short) / base_short * 100.0), 1)
+            if base_exp > 0:
+                expiry_reduction_pct = round(max(0.0, (base_exp - scen_exp) / base_exp * 100.0), 1)
 
         now = datetime.now(timezone.utc)
         metrics_dict = {
@@ -501,17 +599,20 @@ class ExperimentService:
             "pr_auc": prob_metrics["pr_auc"],
             "brier_score": prob_metrics["brier_score"],
             "false_discovery_rate": prob_metrics["false_discovery_rate"],
-            "stockout_reduction_pct": round(32.0 + (fac_count * 0.8), 1),
-            "expiry_reduction_pct": 29.5,
+            "stockout_reduction_pct": stockout_reduction_pct,
+            "expiry_reduction_pct": expiry_reduction_pct,
             "facilities_evaluated": fac_count,
             "medicines_evaluated": med_count,
             "inventories_evaluated": inv_count,
+            "data_source": data_source,
         }
         repro_dict = {
             "random_seed": 42,
             "timestamp": now.isoformat(),
             "solver_backend": "SCIP / OR-Tools 9.8",
             "cv_protocol": "Rolling-Origin Expanding Window (H=3, step=3)",
+            "data_source": data_source,
+            "stockout_classifier_artifact_loaded": clf.loaded_from_artifact,
         }
 
         row = ModelExperiment(

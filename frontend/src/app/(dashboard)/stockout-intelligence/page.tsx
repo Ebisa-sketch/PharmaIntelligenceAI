@@ -5,6 +5,7 @@ import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { stockoutApi, facilitiesApi } from '@/lib/api';
+import { useAuth } from '@/hooks/useAuth';
 import { StockoutRiskItem, Facility } from '@/types';
 import {
   AlertTriangle,
@@ -19,8 +20,9 @@ import {
 import Link from 'next/link';
 
 export default function StockoutIntelligencePage() {
+  const { user } = useAuth();
   const [facilities, setFacilities] = useState<Facility[]>([]);
-  const [selectedFacility, setSelectedFacility] = useState<number>(1);
+  const [selectedFacility, setSelectedFacility] = useState<number>(user?.facility_id ?? 1);
   const [selectedRiskLevel, setSelectedRiskLevel] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [risks, setRisks] = useState<StockoutRiskItem[]>([]);
@@ -28,16 +30,25 @@ export default function StockoutIntelligencePage() {
   const [selectedXAIItem, setSelectedXAIItem] = useState<StockoutRiskItem | null>(null);
 
   useEffect(() => {
+    if (user?.facility_id && !['admin', 'system_admin', 'regional_manager', 'regional_supply_chain_manager', 'data_analyst', 'auditor'].includes(user.role || '')) {
+      setSelectedFacility(user.facility_id);
+    }
+  }, [user]);
+
+  useEffect(() => {
     async function loadMeta() {
       try {
         const facs = await facilitiesApi.list();
         setFacilities(facs);
+        if (facs.length > 0 && !user?.facility_id) {
+          setSelectedFacility((prev) => (facs.some((f) => f.id === prev) ? prev : facs[0].id));
+        }
       } catch (err) {
         console.error('Failed to load facilities:', err);
       }
     }
     loadMeta();
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     async function loadRisks() {

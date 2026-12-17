@@ -12,7 +12,9 @@ import {
   facilitiesApi,
   auditLogsApi,
   dataQualityApi,
+  forecastingApi,
 } from '@/lib/api';
+import { useAuth } from '@/hooks/useAuth';
 import {
   SystemSummary,
   Facility,
@@ -98,10 +100,19 @@ const FALLBACK_FACILITY_HEALTH = [
 ];
 
 export default function DashboardOverviewPage() {
+  const { user } = useAuth();
+  const isCrossFacilityRole =
+    !user?.role ||
+    ['admin', 'system_admin', 'regional_manager', 'regional_supply_chain_manager', 'data_analyst', 'auditor'].includes(
+      user.role
+    );
   const [summary, setSummary] = useState<SystemSummary | null>(null);
   const [facilityReport, setFacilityReport] = useState<FacilityReport | null>(null);
+  const [facilityReports, setFacilityReports] = useState<FacilityReport[]>([]);
   const [facilities, setFacilities] = useState<Facility[]>([]);
-  const [selectedFacilityId, setSelectedFacilityId] = useState<number | 'all'>('all');
+  const [selectedFacilityId, setSelectedFacilityId] = useState<number | 'all'>(
+    !isCrossFacilityRole && user?.facility_id ? user.facility_id : 'all'
+  );
   const [horizonFilter, setHorizonFilter] = useState<'30d' | '60d' | '90d'>('90d');
   const [regionFilter, setRegionFilter] = useState<string>('all');
   const [alertCategoryFilter, setAlertCategoryFilter] = useState<
@@ -113,6 +124,9 @@ export default function DashboardOverviewPage() {
   const [pendingTransfers, setPendingTransfers] = useState<RedistributionProposal[]>([]);
   const [qualityIssues, setQualityIssues] = useState<DataQualityIssue[]>([]);
   const [recentActivities, setRecentActivities] = useState<AuditLogEntry[]>([]);
+  const [liveTrendData, setLiveTrendData] = useState<
+    Array<{ month: string; actual: number | null; forecast: number; upperBound: number }>
+  >([]);
 
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -120,10 +134,18 @@ export default function DashboardOverviewPage() {
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
 
+  useEffect(() => {
+    if (!isCrossFacilityRole && user?.facility_id) {
+      setSelectedFacilityId(user.facility_id);
+    }
+  }, [isCrossFacilityRole, user?.facility_id]);
+
   const loadDashboardData = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      const facilityParam = selectedFacilityId === 'all' ? 1 : selectedFacilityId;
+      const facilityParam =
+        selectedFacilityId === 'all' ? (user?.facility_id ?? 1) : selectedFacilityId;
+      const horizonDays = horizonFilter === '30d' ? 30 : horizonFilter === '60d' ? 60 : 90;
 
       const [sum, facs, facRep, stockouts, expiries, transfers, issues, auditLogs] =
         await Promise.all([
@@ -141,6 +163,11 @@ export default function DashboardOverviewPage() {
           auditLogsApi.list(undefined, undefined, 6),
         ]);
 
+      const forecastMedId = stockouts[0]?.medicine_id ?? 1;
+      const forecastRes = await forecastingApi
+        .getForecast(facilityParam, forecastMedId, horizonDays)
+        .catch(() => null);
+
       setSummary(sum);
       setFacilities(facs);
       setFacilityReport(facRep);
@@ -149,6 +176,52 @@ export default function DashboardOverviewPage() {
       setPendingTransfers(transfers);
       setQualityIssues(issues);
       setRecentActivities(auditLogs);
+
+      if (selectedFacilityId === 'all' && facs.length > 0) {
+        const reportResults = await Promise.all(
+          facs
+            .filter((f) => isCrossFacilityRole || f.id === user?.facility_id)
+            .slice(0, 6)
+            .map((f) => reportsApi.getFacilityReport(f.id).catch(() => null))
+        );
+        setFacilityReports(reportResults.filter((r): r is FacilityReport => r !== null));
+      } else {
+        setFacilityReports(facRep ? [facRep] : []);
+      }
+
+      if (forecastRes?.points && forecastRes.points.length > 0) {
+        const monthlyMap = new Map<
+          string,
+          { actualSum: number; hasActual: boolean; forecastSum: number; upperSum: number }
+        >();
+        forecastRes.points.forEach((pt) => {
+          const monthLabel = pt.date.slice(0, 7);
+          const cur = monthlyMap.get(monthLabel) || {
+            actualSum: 0,
+            hasActual: false,
+            forecastSum: 0,
+            upperSum: 0,
+          };
+          if (pt.historical_consumption != null) {
+            cur.actualSum += pt.historical_consumption;
+            cur.hasActual = true;
+          }
+          cur.forecastSum += pt.p50 ?? pt.predicted_demand ?? 0;
+          cur.upperSum += pt.p90 ?? pt.predicted_demand ?? 0;
+          monthlyMap.set(monthLabel, cur);
+        });
+        setLiveTrendData(
+          Array.from(monthlyMap.entries()).map(([month, v]) => ({
+            month,
+            actual: v.hasActual ? Math.round(v.actualSum) : null,
+            forecast: Math.round(v.forecastSum),
+            upperBound: Math.round(v.upperSum),
+          }))
+        );
+      } else {
+        setLiveTrendData([]);
+      }
+
       setLastSyncedAt(
         new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       );
@@ -158,7 +231,7 @@ export default function DashboardOverviewPage() {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [selectedFacilityId]);
+  }, [horizonFilter, isCrossFacilityRole, selectedFacilityId, user?.facility_id]);
 
   useEffect(() => {
     loadDashboardData();
@@ -190,7 +263,7 @@ export default function DashboardOverviewPage() {
 
   const chartFacilityStock = useMemo(() => {
     if (selectedFacilityId !== 'all' && facilityReport) {
-      const total = Math.max(1, facilityReport.total_tracked_medicines || 10);
+      const total = Math.max(0, facilityReport.total_tracked_medicines || 0);
       const stockout = facilityReport.stockout_count ?? 0;
       const understocked = facilityReport.understocked_count ?? 0;
       const adequate = Math.max(0, total - stockout - understocked);
@@ -206,25 +279,28 @@ export default function DashboardOverviewPage() {
     }
 
     const baseRows =
-      facilities.length > 0
-        ? facilities.slice(0, 6).map((f, idx) => {
-            const stockout = Math.max(1, (summary?.critical_stockouts ?? 6) - (idx % 4));
-            const understocked = 8 + ((idx * 3) % 9);
-            const adequate = Math.max(20, 72 - stockout - understocked);
+      facilityReports.length > 0
+        ? facilityReports.map((rep) => {
+            const total = Math.max(0, rep.total_tracked_medicines || 0);
+            const stockout = rep.stockout_count ?? 0;
+            const understocked = rep.understocked_count ?? 0;
+            const adequate = Math.max(0, total - stockout - understocked);
             return {
-              name: f.name.split(' ').slice(0, 2).join(' '),
-              region: f.region || 'Ethiopia',
+              name: rep.facility_name.split(' ').slice(0, 2).join(' '),
+              region: rep.region || 'Ethiopia',
               adequate,
               understocked,
               stockout,
             };
           })
-        : FALLBACK_FACILITY_HEALTH;
+        : process.env.NEXT_PUBLIC_APP_ENV === 'production'
+          ? []
+          : FALLBACK_FACILITY_HEALTH;
 
     if (regionFilter === 'all') return baseRows;
     const filtered = baseRows.filter((f) => f.region === regionFilter);
     return filtered.length > 0 ? filtered : baseRows;
-  }, [facilities, facilityReport, regionFilter, selectedFacilityId, summary]);
+  }, [facilityReport, facilityReports, regionFilter, selectedFacilityId]);
 
   const availableRegions = useMemo(() => {
     const set = new Set<string>(['Addis Ababa', 'Oromia', 'Amhara', 'Sidama']);
@@ -304,7 +380,9 @@ export default function DashboardOverviewPage() {
   );
 
   const currentTrendData =
-    PROJECTION_DATA_BY_HORIZON[horizonFilter] || PROJECTION_DATA_BY_HORIZON['90d'];
+    liveTrendData.length > 0
+      ? liveTrendData
+      : PROJECTION_DATA_BY_HORIZON[horizonFilter] || PROJECTION_DATA_BY_HORIZON['90d'];
 
   const totalFinancialAtRisk = expiringBatches.reduce(
     (acc, b) => acc + (b.financial_value_at_risk_etb ?? 0),
@@ -502,8 +580,7 @@ export default function DashboardOverviewPage() {
               {isLoading ? '—' : displayedBatchesCount}
             </div>
             <p className="text-xs text-slate-600 mt-1">
-              ETB {(totalFinancialAtRisk > 0 ? totalFinancialAtRisk : 17380).toLocaleString()} FEFO
-              exposure
+              ETB {totalFinancialAtRisk.toLocaleString()} FEFO exposure
             </p>
           </div>
           <div className="pt-3 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-amber-700">

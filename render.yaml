@@ -1,9 +1,10 @@
-services:
-  - type: pserv
-    name: pharmaintelligence-db
-    env: docker
+databases:
+  - name: pharmaintelligence-db
+    databaseName: pharmaintelligence_db
+    user: pharmaintelligence
     plan: starter
 
+services:
   - type: web
     name: pharmaintelligence-backend
     runtime: docker
@@ -19,9 +20,19 @@ services:
         generateValue: true
       - key: AUTO_BOOTSTRAP_DB
         value: "True"
+      - key: INITIAL_ADMIN_EMAIL
+        value: admin@pharmaintelligence.et
+      - key: INITIAL_ADMIN_PASSWORD
+        generateValue: true
+      - key: UVICORN_WORKERS
+        value: "2"
       - key: DATABASE_URL
-        sync: false
+        fromDatabase:
+          name: pharmaintelligence-db
+          property: connectionString
       - key: BACKEND_CORS_ORIGINS
+        sync: false
+      - key: FRONTEND_BASE_URL
         sync: false
 
   - type: web
@@ -29,6 +40,7 @@ services:
     runtime: docker
     dockerfilePath: ./deployment/docker/frontend.Dockerfile
     dockerContext: .
+    healthCheckPath: /
     envVars:
       - key: NEXT_PUBLIC_API_URL
         sync: false

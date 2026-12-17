@@ -14,10 +14,26 @@ Reference: docs/06-ai-documentation/stockout-risk-methodology.md
 
 from datetime import date, timedelta
 from pathlib import Path
+import sys
 from typing import Any, Dict, List, Optional
 import joblib
 import numpy as np
 from sklearn.ensemble import RandomForestClassifier
+
+_PROJECT_ROOT = str(Path(__file__).resolve().parent.parent.parent.parent)
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
+from ml.explainability.shap.tree_attribution import TreeAttributionExplainer
+
+STOCKOUT_FEATURE_NAMES: List[str] = [
+    "dsr_lead_ratio",
+    "safety_buffer_ratio",
+    "dsr_days",
+    "p90_mean_ratio",
+    "demand_cv",
+    "hist_stockout_rate",
+]
 
 
 DEFAULT_STOCKOUT_ARTIFACT = (
@@ -37,8 +53,19 @@ class StockoutRiskClassifier:
         )
         self._is_trained = False
         self.loaded_from_artifact = False
+        self._background_X = np.array([
+            [0.2, -0.8, 5.0, 1.8, 0.6, 0.4],
+            [0.4, -0.5, 10.0, 1.5, 0.4, 0.3],
+            [0.7, -0.1, 18.0, 1.3, 0.3, 0.2],
+            [1.0, 0.2, 28.0, 1.2, 0.2, 0.1],
+            [1.5, 0.8, 45.0, 1.1, 0.15, 0.0],
+            [2.5, 1.5, 75.0, 1.05, 0.10, 0.0],
+        ])
         if not self._load_artifact():
             self._bootstrap_model()
+        self.explainer = TreeAttributionExplainer(
+            self.model, self._background_X, STOCKOUT_FEATURE_NAMES
+        )
 
     def _load_artifact(self) -> bool:
         """Loads persisted dataset-trained classifier artifact if compatible (6 features)."""
@@ -141,9 +168,11 @@ class StockoutRiskClassifier:
         daily_rate = max(0.01, daily_consumption)
         days_remaining = max(0.0, usable_stock / daily_rate)
 
-        # Predict ML probability
+        # Predict ML probability & model feature attributions
         probs = self.model.predict_proba([features])[0]
         ml_prob = float(probs[1]) if len(probs) > 1 else 0.0
+        explanation_result = self.explainer.explain_instance(features)
+        model_attributions = explanation_result.get("attributions", [])
 
         # Heuristic calibration based on deterministic DSR
         if usable_stock <= 0:
@@ -197,6 +226,7 @@ class StockoutRiskClassifier:
             "risk_level": risk_level,
             "estimated_stockout_date": stockout_date,
             "key_drivers": key_drivers,
+            "feature_attributions": model_attributions,
             "recommended_action": action,
         }
 

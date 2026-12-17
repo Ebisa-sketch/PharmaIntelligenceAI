@@ -35,15 +35,20 @@ COPY --chown=appuser:appgroup deployment/docker/backend-entrypoint.sh /app/backe
 
 RUN sed -i 's/\r$//' /app/backend-entrypoint.sh && chmod +x /app/backend-entrypoint.sh
 
-WORKDIR /app/backend
-
 ENV PATH=/home/appuser/.local/bin:$PATH \
     PYTHONPATH=/app:/app/backend \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PORT=8000
 
+WORKDIR /app/backend
+
 USER appuser
+
+# Train baseline ML artifacts inside the image so production runs dataset-backed models
+RUN cd /app \
+    && python /app/scripts/ml/prepare_training_data.py \
+    && python /app/scripts/ml/train_models.py --module all
 
 EXPOSE 8000
 

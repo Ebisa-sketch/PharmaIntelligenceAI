@@ -47,6 +47,7 @@ class MILPRedistributionOptimizer:
         fixed_route_cost: float = 50.0,
         max_distance_km: float = 150.0,
         min_shelf_life_days: int = 90,
+        units_per_m3: float = 200.0,
     ):
         self.c_shortage = cost_shortage
         self.c_waste = cost_waste
@@ -54,6 +55,7 @@ class MILPRedistributionOptimizer:
         self.fixed_route_cost = fixed_route_cost
         self.max_distance_km = max_distance_km
         self.min_shelf_life_days = min_shelf_life_days
+        self.units_per_m3 = units_per_m3
 
     def solve(
         self,
@@ -72,6 +74,14 @@ class MILPRedistributionOptimizer:
         fac_map = {f["id"]: f for f in facilities}
         med_map = {m["id"]: m for m in medicines}
 
+        # Track current total stock per facility for storage capacity enforcement
+        facility_current_stock: Dict[int, float] = {}
+        for inv in inventories:
+            f_id = inv["facility_id"]
+            facility_current_stock[f_id] = facility_current_stock.get(f_id, 0.0) + max(
+                0.0, float(inv.get("usable_stock", 0.0))
+            )
+
         # 1. Compute Deficits and Surpluses
         # Recipient Deficits: D[j, m] = max(0, safety_stock - usable_stock)
         deficits: Dict[Tuple[int, int], float] = {}
@@ -82,11 +92,14 @@ class MILPRedistributionOptimizer:
             if not med:
                 continue
             ss = float(med.get("minimum_stock_level", 0.0))
+            amc = float(inv.get("average_monthly_consumption", 0.0) or 0.0)
+            buffer_days = float(fac_map.get(f_id, {}).get("donor_safety_stock_buffer_days", 0.0) or 0.0)
+            effective_ss = max(ss, (amc / 30.0) * buffer_days) if buffer_days > 0 and amc > 0 else ss
             usable = max(0.0, float(inv.get("usable_stock", 0.0)))
             if usable < ss:
                 deficits[(f_id, m_id)] = round(ss - usable, 2)
 
-        # Donor Surpluses: Total stock - safety_stock
+        # Donor Surpluses: Total stock - effective safety_stock
         surpluses: Dict[Tuple[int, int], float] = {}
         for inv in inventories:
             f_id = inv["facility_id"]
@@ -95,9 +108,12 @@ class MILPRedistributionOptimizer:
             if not med:
                 continue
             ss = float(med.get("minimum_stock_level", 0.0))
+            amc = float(inv.get("average_monthly_consumption", 0.0) or 0.0)
+            buffer_days = float(fac_map.get(f_id, {}).get("donor_safety_stock_buffer_days", 0.0) or 0.0)
+            effective_ss = max(ss, (amc / 30.0) * buffer_days) if buffer_days > 0 and amc > 0 else ss
             usable = max(0.0, float(inv.get("usable_stock", 0.0)))
-            if usable > ss:
-                surpluses[(f_id, m_id)] = round(usable - ss, 2)
+            if usable > effective_ss:
+                surpluses[(f_id, m_id)] = round(usable - effective_ss, 2)
 
         # Distance Matrix
         distances: Dict[Tuple[int, int], float] = {}
@@ -185,11 +201,11 @@ class MILPRedistributionOptimizer:
 
         if solver:
             return self._solve_with_ortools(
-                solver, candidate_arcs, deficits, surpluses, distances, fac_map, med_map
+                solver, candidate_arcs, deficits, surpluses, distances, fac_map, med_map, facility_current_stock
             )
         else:
             return self._solve_heuristic(
-                candidate_arcs, deficits, surpluses, distances, fac_map, med_map
+                candidate_arcs, deficits, surpluses, distances, fac_map, med_map, facility_current_stock
             )
 
     def _solve_with_ortools(
@@ -201,6 +217,7 @@ class MILPRedistributionOptimizer:
         distances: Dict[Tuple[int, int], float],
         fac_map: Dict[int, Any],
         med_map: Dict[int, Any],
+        facility_current_stock: Optional[Dict[int, float]] = None,
     ) -> Dict[str, Any]:
         """Formulates and solves the MILP in OR-Tools SCIP."""
         # Decision Variables: x[arc_idx] >= 0
@@ -245,6 +262,18 @@ class MILPRedistributionOptimizer:
         for route, arc_indices in route_arcs.items():
             solver.Add(solver.Sum([x[k] for k in arc_indices]) <= 100000.0 * z[route])
 
+        # Constraint 4: Recipient Storage Capacity Bound (when configured)
+        if facility_current_stock is not None:
+            recip_all_arcs: Dict[int, List[int]] = {}
+            for idx, arc in enumerate(arcs):
+                recip_all_arcs.setdefault(arc["recipient_id"], []).append(idx)
+            for j, arc_indices in recip_all_arcs.items():
+                cap_m3 = fac_map.get(j, {}).get("storage_capacity_m3")
+                if cap_m3 is not None and float(cap_m3) > 0:
+                    max_capacity_units = float(cap_m3) * self.units_per_m3
+                    headroom = max(0.0, max_capacity_units - facility_current_stock.get(j, 0.0))
+                    solver.Add(solver.Sum([x[k] for k in arc_indices]) <= headroom)
+
         # Objective Function:
         # Maximize: Benefit (Shortage Avoided + Wastage Prevented) - Transport Costs
         # Equivalent to Minimizing Cost
@@ -275,7 +304,7 @@ class MILPRedistributionOptimizer:
                 qty = float(x[idx].solution_value())
                 if qty >= 1.0:
                     dist = arc["distance_km"]
-                    trans_cost = round(50.0 + (self.c_transport * dist * qty), 2)
+                    trans_cost = round(self.fixed_route_cost + (self.c_transport * dist * qty), 2)
                     prevented_val = round(qty * arc["unit_cost_etb"], 2)
                     allocations.append({
                         "source_facility_id": arc["donor_id"],
@@ -315,6 +344,7 @@ class MILPRedistributionOptimizer:
         distances: Dict[Tuple[int, int], float],
         fac_map: Dict[int, Any],
         med_map: Dict[int, Any],
+        facility_current_stock: Optional[Dict[int, float]] = None,
     ) -> Dict[str, Any]:
         """Greedy cost-benefit matching heuristic when OR-Tools is unavailable."""
         # Sort arcs by highest net margin (unit value - transport cost)
@@ -326,6 +356,14 @@ class MILPRedistributionOptimizer:
 
         remaining_surplus = dict(surpluses)
         remaining_deficit = dict(deficits)
+        remaining_headroom: Dict[int, float] = {}
+        if facility_current_stock is not None:
+            for fid, fac in fac_map.items():
+                cap_m3 = fac.get("storage_capacity_m3")
+                if cap_m3 is not None and float(cap_m3) > 0:
+                    remaining_headroom[fid] = max(
+                        0.0, float(cap_m3) * self.units_per_m3 - facility_current_stock.get(fid, 0.0)
+                    )
 
         allocations = []
         total_units = 0.0
@@ -340,12 +378,13 @@ class MILPRedistributionOptimizer:
             if avail_surplus <= 0 or avail_deficit <= 0:
                 continue
 
-            qty = min(avail_surplus, avail_deficit, arc["available_qty"])
+            headroom_cap = remaining_headroom.get(j, float("inf"))
+            qty = min(avail_surplus, avail_deficit, arc["available_qty"], headroom_cap)
             if qty < 5.0:
                 continue
 
             dist = arc["distance_km"]
-            trans_cost = round((self.c_transport * dist * qty) + 50.0, 2)
+            trans_cost = round((self.c_transport * dist * qty) + self.fixed_route_cost, 2)
             prevented_val = round(qty * arc["unit_cost_etb"], 2)
 
             allocations.append({
@@ -371,6 +410,8 @@ class MILPRedistributionOptimizer:
 
             remaining_surplus[(i, m)] -= qty
             remaining_deficit[(j, m)] -= qty
+            if j in remaining_headroom:
+                remaining_headroom[j] -= qty
 
         net_benefit = round(total_prevented_wastage - total_transport_cost, 2)
         return {

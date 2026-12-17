@@ -18,6 +18,7 @@ from app.models.facility import Facility
 from app.models.inventory import Inventory
 from app.models.medicine import Medicine
 from app.models.recommendation import RedistributionRecommendation
+from app.models.system_setting import SystemConfiguration
 
 
 class NotificationService:
@@ -31,13 +32,19 @@ class NotificationService:
     ) -> List[Dict[str, Any]]:
         notifications: List[Dict[str, Any]] = []
 
+        now_date = datetime.now(timezone.utc).date()
+        config = self.db.query(SystemConfiguration).order_by(SystemConfiguration.id.asc()).first()
+        dsr_threshold_days = float(config.stockout_alert_threshold_dsr) if config else 15.0
+        mos_threshold = dsr_threshold_days / 30.0
+        expiry_horizon_days = int(config.expiry_warning_threshold_days) if config else 90
+
         # 1. Critical Stockout Alerts
         inv_query = (
             self.db.query(Inventory, Medicine, Facility)
             .join(Medicine, Inventory.medicine_id == Medicine.id)
             .join(Facility, Inventory.facility_id == Facility.id)
             .filter(
-                (Inventory.months_of_stock < 0.5)
+                (Inventory.months_of_stock < mos_threshold)
                 | (Inventory.stock_status.in_(["Stockout", "Understocked"]))
             )
         )
@@ -67,8 +74,7 @@ class NotificationService:
                 "actionUrl": "/stockout-intelligence",
             })
 
-        # 2. Expiry Risk Alerts (Active batches expiring within 90 days)
-        now_date = datetime.now(timezone.utc).date()
+        # 2. Expiry Risk Alerts (Active batches expiring within configured horizon)
         batch_query = (
             self.db.query(Batch, Medicine, Facility)
             .join(Medicine, Batch.medicine_id == Medicine.id)
@@ -80,7 +86,7 @@ class NotificationService:
 
         for batch, med, fac in batch_query.order_by(Batch.expiry_date.asc()).limit(20).all():
             days = (batch.expiry_date - now_date).days if batch.expiry_date else 999
-            if days < 90:
+            if days < expiry_horizon_days:
                 severity = "critical" if days < 30 else "high"
                 expiry_desc = "expired" if days < 0 else f"will expire in {days} days"
                 notifications.append({

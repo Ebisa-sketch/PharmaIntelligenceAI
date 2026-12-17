@@ -8,6 +8,7 @@ from app.models.medicine import Medicine
 from app.models.facility import Facility
 from app.models.inventory import Inventory
 from app.models.prediction import Prediction
+from app.models.system_setting import SystemConfiguration
 from app.schemas.forecasting import ExpiryRiskResponse
 from app.ml.expiry_simulator import FEFOExpirySimulator
 from app.ml.explainability import ExplainabilityEngine
@@ -17,7 +18,13 @@ from app.core.exceptions import EntityNotFoundException
 class ExpiryService:
     def __init__(self, db: Session):
         self.db = db
-        self.simulator = FEFOExpirySimulator()
+        config = db.query(SystemConfiguration).order_by(SystemConfiguration.id.asc()).first()
+        critical_days = int(config.expiry_warning_threshold_days) if config else 90
+        warning_days = max(critical_days + 30, 180)
+        self.simulator = FEFOExpirySimulator(
+            critical_days_threshold=critical_days,
+            warning_days_threshold=warning_days,
+        )
 
     def evaluate_expiry_risks(
         self, facility_id: int, persist: bool = True

@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { DemoAlert } from '@/components/ui/DemoAlert';
 import { reportsApi, facilitiesApi, stockoutApi, expiryApi, redistributionApi } from '@/lib/api';
+import { useAuth } from '@/hooks/useAuth';
 import { SystemSummary, Facility, FacilityReport } from '@/types';
 import {
   FileBarChart2,
@@ -27,9 +28,10 @@ import {
 } from 'lucide-react';
 
 export default function ReportsPage() {
+  const { user } = useAuth();
   const [summary, setSummary] = useState<SystemSummary | null>(null);
   const [facilities, setFacilities] = useState<Facility[]>([]);
-  const [selectedFacility, setSelectedFacility] = useState<number>(1);
+  const [selectedFacility, setSelectedFacility] = useState<number>(user?.facility_id ?? 1);
   const [facilityReport, setFacilityReport] = useState<FacilityReport | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
@@ -45,8 +47,13 @@ export default function ReportsPage() {
         ]);
         setSummary(sum);
         setFacilities(facs);
-        if (facs.length > 0) {
-          const facRep = await reportsApi.getFacilityReport(facs[0].id);
+        const initialFacId =
+          user?.facility_id && facs.some((f) => f.id === user.facility_id)
+            ? user.facility_id
+            : facs[0]?.id;
+        if (initialFacId) {
+          setSelectedFacility(initialFacId);
+          const facRep = await reportsApi.getFacilityReport(initialFacId);
           setFacilityReport(facRep);
         }
       } catch (err) {
@@ -56,7 +63,7 @@ export default function ReportsPage() {
       }
     }
     loadData();
-  }, []);
+  }, [user]);
 
   const handleFacilityChange = async (facId: number) => {
     setSelectedFacility(facId);

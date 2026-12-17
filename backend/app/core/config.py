@@ -75,10 +75,24 @@ class Settings(BaseSettings):
         insecure_keys = {
             "default-insecure-secret-key-change-in-production-32-bytes",
             "replace-with-generated-random-secret-before-production",
+            "replace-with-at-least-32-chars-random-secret-key",
         }
-        if self.SECRET_KEY in insecure_keys or len(self.SECRET_KEY.strip()) < 32:
+        secret_stripped = self.SECRET_KEY.strip()
+        if (
+            secret_stripped in insecure_keys
+            or secret_stripped.lower().startswith(("replace-with-", "default-insecure-", "change-me"))
+            or len(secret_stripped) < 32
+        ):
             raise RuntimeError(
                 "Production startup blocked: configure a strong SECRET_KEY (>= 32 chars) in environment variables."
+            )
+        if self.AUTO_BOOTSTRAP_DB and (
+            self.INITIAL_ADMIN_PASSWORD in {"ReplaceWithStrongAdminPassword123!"}
+            or self.INITIAL_ADMIN_PASSWORD.startswith("ReplaceWith")
+            or len(self.INITIAL_ADMIN_PASSWORD.strip()) < 8
+        ):
+            raise RuntimeError(
+                "Production startup blocked: replace placeholder INITIAL_ADMIN_PASSWORD before bootstrapping."
             )
         if self.DEBUG:
             raise RuntimeError("Production startup blocked: DEBUG must be False when ENVIRONMENT=production.")

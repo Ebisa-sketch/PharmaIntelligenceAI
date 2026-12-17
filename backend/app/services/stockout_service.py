@@ -7,6 +7,7 @@ from app.models.inventory import Inventory
 from app.models.medicine import Medicine
 from app.models.facility import Facility
 from app.models.prediction import Prediction
+from app.models.system_setting import SystemConfiguration
 from app.schemas.forecasting import StockoutRiskResponse
 from app.ml.stockout_classifier import StockoutRiskClassifier
 from app.ml.explainability import ExplainabilityEngine
@@ -31,6 +32,9 @@ class StockoutService:
         facility = self.db.get(Facility, facility_id)
         if not facility:
             raise EntityNotFoundException(f"Facility ID {facility_id} not found.")
+
+        config = self.db.query(SystemConfiguration).order_by(SystemConfiguration.id.asc()).first()
+        critical_dsr_threshold = float(config.stockout_alert_threshold_dsr) if config else 10.0
 
         inventories = self.db.query(Inventory).filter(Inventory.facility_id == facility_id).all()
         results: List[StockoutRiskResponse] = []
@@ -73,11 +77,14 @@ class StockoutService:
                 safety_stock=safety_stock,
             )
 
-            resolved_risk_level = (
-                "Data Insufficient"
-                if (data_insufficient and usable_stock > 0)
-                else risk_data["risk_level"]
-            )
+            if data_insufficient and usable_stock > 0:
+                resolved_risk_level = "Data Insufficient"
+            elif (
+                usable_stock <= 0 or risk_data["days_until_stockout"] <= critical_dsr_threshold
+            ) and risk_data["risk_level"] != "Critical":
+                resolved_risk_level = "Critical"
+            else:
+                resolved_risk_level = risk_data["risk_level"]
 
             # Explainability
             xai = ExplainabilityEngine.explain_stockout_risk(

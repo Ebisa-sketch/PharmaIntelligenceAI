@@ -99,13 +99,38 @@ def update_medicine(
 @router.delete("/{medicine_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_medicine(
     medicine_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
+    from sqlalchemy import func, select
+    from app.models.batch import Batch
+    from app.models.inventory import Inventory
+    from app.models.transaction import InventoryTransaction
+
     repo = MedicineRepository(db)
     med = repo.get(medicine_id)
     if not med:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Medicine not found")
+    has_refs = any(
+        (db.scalar(select(func.count(model.id)).where(model.medicine_id == medicine_id)) or 0) > 0
+        for model in (Inventory, Batch, InventoryTransaction)
+    )
+    if has_refs:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot delete medicine with existing inventory, batches, or transaction history.",
+        )
+    med_code, med_name = med.code, med.name
     repo.delete(med)
+    AuditService.log_action(
+        db,
+        action="DELETE_MEDICINE",
+        entity_type="Medicine",
+        user_id=admin.id,
+        entity_id=str(medicine_id),
+        ip_address=get_client_ip(request),
+        details={"code": med_code, "name": med_name},
+    )
     return None
 

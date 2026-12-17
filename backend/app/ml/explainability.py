@@ -86,38 +86,59 @@ class ExplainabilityEngine:
         dsr = stockout_data["days_until_stockout"]
 
         attributions = []
+        model_attrs = stockout_data.get("feature_attributions") or []
+        feature_labels = {
+            "dsr_lead_ratio": ("Days of Stock / Lead Time Ratio", f"Coverage ({round(dsr, 1)}d) vs supplier lead time ({int(lead_time_days)}d)."),
+            "safety_buffer_ratio": ("Safety Stock Buffer Ratio", f"Current usable stock ({int(stock)}) vs safety threshold ({int(safety_stock)} units)."),
+            "dsr_days": ("Days of Stock Remaining (DSR)", f"Estimated {round(dsr, 1)} days of supply at {round(daily_rate, 1)} units/day."),
+            "p90_mean_ratio": ("Demand Spike Ratio (P90/Mean)", "Ratio of peak P90 demand to average monthly dispensing."),
+            "demand_cv": ("Demand Volatility (CV)", "Dispensing variability across recent periods."),
+            "hist_stockout_rate": ("Historical Stockout Frequency", "Prior stockout incidence rate in facility ledger."),
+        }
 
-        # Factor 1: On-hand stock vs Lead time
-        if dsr < lead_time_days:
-            attributions.append({
-                "factor": "Lead Time Deficit",
-                "contribution": "+0.35 risk",
-                "direction": "INCREASE_RISK",
-                "description": f"Stock coverage ({round(dsr, 1)} days) is shorter than supplier procurement lead time ({int(lead_time_days)} days).",
-            })
+        if model_attrs:
+            for item in model_attrs[:5]:
+                feat = str(item.get("feature", ""))
+                label, desc = feature_labels.get(feat, (feat, "Model feature attribution."))
+                contrib = float(item.get("contribution", 0.0))
+                direction = "INCREASE_RISK" if contrib >= 0 else "DECREASE_RISK"
+                attributions.append({
+                    "factor": f"{label} ({item.get('value', '')})",
+                    "feature": feat,
+                    "contribution": round(contrib, 4),
+                    "direction": direction,
+                    "description": desc,
+                })
         else:
-            attributions.append({
-                "factor": "Lead Time Coverage",
-                "contribution": "-0.25 risk",
-                "direction": "DECREASE_RISK",
-                "description": f"Stock coverage ({round(dsr, 1)} days) exceeds supplier delivery window ({int(lead_time_days)} days).",
-            })
+            if dsr < lead_time_days:
+                attributions.append({
+                    "factor": "Lead Time Deficit",
+                    "contribution": 0.35,
+                    "direction": "INCREASE_RISK",
+                    "description": f"Stock coverage ({round(dsr, 1)} days) is shorter than supplier procurement lead time ({int(lead_time_days)} days).",
+                })
+            else:
+                attributions.append({
+                    "factor": "Lead Time Coverage",
+                    "contribution": -0.25,
+                    "direction": "DECREASE_RISK",
+                    "description": f"Stock coverage ({round(dsr, 1)} days) exceeds supplier delivery window ({int(lead_time_days)} days).",
+                })
 
-        # Factor 2: Safety stock buffer
-        if stock < safety_stock:
-            attributions.append({
-                "factor": "Safety Stock Breach",
-                "contribution": "+0.25 risk",
-                "direction": "INCREASE_RISK",
-                "description": f"Current stock ({int(stock)}) is below minimum facility safety buffer ({int(safety_stock)} units).",
-            })
-        else:
-            attributions.append({
-                "factor": "Safety Stock Buffer",
-                "contribution": "-0.20 risk",
-                "direction": "DECREASE_RISK",
-                "description": f"Current inventory maintains adequate buffer above safety threshold ({int(safety_stock)} units).",
-            })
+            if stock < safety_stock:
+                attributions.append({
+                    "factor": "Safety Stock Breach",
+                    "contribution": 0.25,
+                    "direction": "INCREASE_RISK",
+                    "description": f"Current stock ({int(stock)}) is below minimum facility safety buffer ({int(safety_stock)} units).",
+                })
+            else:
+                attributions.append({
+                    "factor": "Safety Stock Buffer",
+                    "contribution": -0.20,
+                    "direction": "DECREASE_RISK",
+                    "description": f"Current inventory maintains adequate buffer above safety threshold ({int(safety_stock)} units).",
+                })
 
         # Plain-language explanation
         if risk_level == "Critical":

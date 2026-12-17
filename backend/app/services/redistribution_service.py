@@ -18,6 +18,7 @@ from app.models.facility import Facility
 from app.models.inventory import Inventory
 from app.models.medicine import Medicine
 from app.models.recommendation import RedistributionRecommendation
+from app.models.system_setting import SystemConfiguration
 from app.models.transaction import InventoryTransaction
 from app.repositories.prediction_repository import PredictionRepository
 from app.schemas.recommendation import (
@@ -262,6 +263,14 @@ class RedistributionService:
         )
         reserved_by_batch = self._get_approved_batch_reservations_map()
 
+        config = self.db.query(SystemConfiguration).order_by(SystemConfiguration.id.asc()).first()
+        effective_max_distance_km = (
+            float(params.max_distance_km)
+            if params.max_distance_km is not None
+            else (float(config.max_transfer_radius_km) if config else 350.0)
+        )
+        donor_buffer_days = float(config.donor_safety_stock_buffer_days) if config else 25.0
+
         fac_dicts = [
             {
                 "id": f.id,
@@ -269,7 +278,9 @@ class RedistributionService:
                 "region": f.region,
                 "latitude": f.latitude,
                 "longitude": f.longitude,
+                "storage_capacity_m3": f.storage_capacity_m3,
                 "has_cold_chain": f.has_cold_chain,
+                "donor_safety_stock_buffer_days": donor_buffer_days,
             }
             for f in facilities
         ]
@@ -291,6 +302,7 @@ class RedistributionService:
                 "medicine_id": inv.medicine_id,
                 "usable_stock": inv.usable_stock,
                 "current_stock": inv.current_stock,
+                "average_monthly_consumption": inv.average_monthly_consumption,
             }
             for inv in inventories
         ]
@@ -316,7 +328,7 @@ class RedistributionService:
             cost_shortage=params.cost_shortage_penalty,
             cost_waste=params.cost_waste_penalty,
             cost_transport_per_km_unit=params.cost_transport_per_km_unit,
-            max_distance_km=params.max_distance_km,
+            max_distance_km=effective_max_distance_km,
             min_shelf_life_days=params.min_expiry_months * 30,
         )
 
@@ -368,7 +380,7 @@ class RedistributionService:
                     details=json.dumps(
                         {
                             "region": params.region,
-                            "max_distance_km": params.max_distance_km,
+                            "max_distance_km": effective_max_distance_km,
                             "min_expiry_months": params.min_expiry_months,
                             "recommendations_created": len(persisted_recs),
                             "recommendation_ids": [r.id for r in persisted_recs],
@@ -450,6 +462,9 @@ class RedistributionService:
 
         net_benefit = (rec.prevented_wastage_cost_etb or 0.0) - (rec.estimated_transfer_cost_etb or 0.0)
 
+        config = self.db.query(SystemConfiguration).order_by(SystemConfiguration.id.asc()).first()
+        max_radius = int(config.max_transfer_radius_km) if config else 350
+
         proof = MathematicalProof(
             donor_surplus_proof=(
                 f"Donor stock ({int(donor_stock)}) exceeds local safety threshold ({int(donor_ss)} units). "
@@ -464,7 +479,7 @@ class RedistributionService:
                 f"leaving ample time for transit and dispensing before expiration."
             ),
             distance_proof=(
-                f"Road distance is {round(rec.transport_distance_km or 0.0, 1)} km, well within the 150 km regional threshold."
+                f"Road distance is {round(rec.transport_distance_km or 0.0, 1)} km, within the {max_radius} km regional threshold."
             ),
             net_economic_benefit_etb=round(net_benefit, 2),
         )

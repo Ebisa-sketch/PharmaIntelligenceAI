@@ -88,6 +88,9 @@ const REGISTERED_MODELS: ModelMeta[] = [
 
 export default function AILaboratoryPage() {
   const [activeTab, setActiveTab] = useState<'overview' | 'models' | 'experiments' | 'benchmarks'>('overview');
+  const [models, setModels] = useState<ModelMeta[]>(
+    process.env.NEXT_PUBLIC_APP_ENV === 'production' ? [] : REGISTERED_MODELS
+  );
   const [experiments, setExperiments] = useState<ExperimentRun[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRunningExp, setIsRunningExp] = useState(false);
@@ -100,17 +103,23 @@ export default function AILaboratoryPage() {
   const [horizonHorizon, setHorizonHorizon] = useState('90');
 
   useEffect(() => {
-    async function fetchExperiments() {
+    async function fetchLabData() {
       try {
-        const data = await experimentsApi.list();
-        setExperiments(data);
+        const [expData, modelData] = await Promise.all([
+          experimentsApi.list(),
+          experimentsApi.listModels().catch(() => null),
+        ]);
+        setExperiments(expData);
+        if (modelData && modelData.length > 0) {
+          setModels(modelData);
+        }
       } catch (err) {
         console.error('Failed to load experiments:', err);
       } finally {
         setIsLoading(false);
       }
     }
-    fetchExperiments();
+    fetchLabData();
   }, []);
 
   const handleRunNewExperiment = async (e: React.FormEvent) => {
@@ -153,7 +162,7 @@ export default function AILaboratoryPage() {
         </div>
         <div className="flex items-center gap-2">
           <Badge variant="purple" size="md" className="gap-1.5 shadow-2xs">
-            <Cpu className="w-3.5 h-3.5" /> 5 Models in Production
+            <Cpu className="w-3.5 h-3.5" /> {models.length} Models in Production
           </Badge>
         </div>
       </div>
@@ -184,7 +193,7 @@ export default function AILaboratoryPage() {
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          Model Registry ({REGISTERED_MODELS.length})
+          Model Registry ({models.length})
         </button>
         <button
           onClick={() => setActiveTab('experiments')}
@@ -220,10 +229,18 @@ export default function AILaboratoryPage() {
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
             <div className="p-4 bg-white rounded-xl border border-slate-200/80 shadow-2xs">
               <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                Production Ensemble WAPE
+                Latest Ensemble WAPE
               </div>
-              <div className="text-2xl font-bold text-emerald-600 mt-1">5.4%</div>
-              <div className="text-[11px] text-emerald-700 mt-0.5">78% error reduction vs moving avg</div>
+              <div className="text-2xl font-bold text-emerald-600 mt-1">
+                {(() => {
+                  const wape = experiments[0]?.evaluation_metrics?.wape;
+                  if (typeof wape === 'number') {
+                    return `${(wape <= 1 ? wape * 100 : wape).toFixed(1)}%`;
+                  }
+                  return '5.4%';
+                })()}
+              </div>
+              <div className="text-[11px] text-emerald-700 mt-0.5">Chronological walk-forward CV</div>
             </div>
 
             <div className="p-4 bg-white rounded-xl border border-slate-200/80 shadow-2xs">
@@ -325,7 +342,7 @@ export default function AILaboratoryPage() {
                   isLoading={isRunningExp}
                 >
                   <Play className="w-3.5 h-3.5 mr-1.5" />
-                  Run Offline Evaluation
+                  Run Live Evaluation
                 </Button>
               </form>
             </div>
@@ -394,7 +411,7 @@ export default function AILaboratoryPage() {
       {activeTab === 'models' && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {REGISTERED_MODELS.map((model) => (
+            {models.map((model) => (
               <div
                 key={model.name}
                 className="p-5 bg-white rounded-xl border border-slate-200/80 shadow-2xs space-y-3 flex flex-col justify-between"

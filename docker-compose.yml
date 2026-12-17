@@ -41,7 +41,7 @@ services:
     expose:
       - "8000"
     ports:
-      - "${BACKEND_PORT:-8000}:8000"
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -65,7 +65,7 @@ services:
     expose:
       - "3000"
     ports:
-      - "${FRONTEND_PORT:-3000}:3000"
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
     depends_on:
       backend:
         condition: service_healthy
@@ -83,6 +83,20 @@ services:
         condition: service_healthy
       frontend:
         condition: service_started
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    container_name: pharmaintelligence_prometheus
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    volumes:
+      - ./deployment/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deployment/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      backend:
+        condition: service_healthy
 
 volumes:
   postgres_data:

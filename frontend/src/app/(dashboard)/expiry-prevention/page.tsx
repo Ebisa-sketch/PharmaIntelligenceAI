@@ -5,6 +5,7 @@ import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { expiryApi, facilitiesApi, redistributionApi } from '@/lib/api';
+import { useAuth } from '@/hooks/useAuth';
 import { ExpiryRiskItem, Facility } from '@/types';
 import {
   Clock,
@@ -24,8 +25,9 @@ import {
 import Link from 'next/link';
 
 export default function ExpiryPreventionPage() {
+  const { user } = useAuth();
   const [facilities, setFacilities] = useState<Facility[]>([]);
-  const [selectedFacility, setSelectedFacility] = useState<number>(1);
+  const [selectedFacility, setSelectedFacility] = useState<number>(user?.facility_id ?? 1);
   const [selectedRiskLevel, setSelectedRiskLevel] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [expiryRisks, setExpiryRisks] = useState<ExpiryRiskItem[]>([]);
@@ -39,6 +41,12 @@ export default function ExpiryPreventionPage() {
   const [transferSuccessMsg, setTransferSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isReconciling, setIsReconciling] = useState(false);
+
+  useEffect(() => {
+    if (user?.facility_id && !['admin', 'system_admin', 'regional_manager', 'regional_supply_chain_manager', 'data_analyst', 'auditor'].includes(user.role || '')) {
+      setSelectedFacility(user.facility_id);
+    }
+  }, [user]);
 
   useEffect(() => {
     async function loadMeta() {

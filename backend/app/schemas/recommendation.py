@@ -25,7 +25,7 @@ class RedistributionStatusUpdate(BaseModel):
 
 class RedistributionOptimizationRun(BaseModel):
     region: Optional[str] = None
-    max_distance_km: float = 150.0
+    max_distance_km: Optional[float] = None
     min_expiry_months: int = 3
     priority_level: Optional[str] = None
     cost_shortage_penalty: float = 100.0

@@ -15,13 +15,14 @@ router = APIRouter()
 def list_facilities(
     region: Optional[str] = None,
     facility_type: Optional[str] = None,
+    is_active: Optional[bool] = None,
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     repo = FacilityRepository(db)
-    return repo.list(region=region, facility_type=facility_type, skip=skip, limit=limit)
+    return repo.list(region=region, facility_type=facility_type, is_active=is_active, skip=skip, limit=limit)
 
 
 @router.post("/", response_model=FacilityResponse, status_code=status.HTTP_201_CREATED)
@@ -96,16 +97,28 @@ def update_facility(
     return updated
 
 
-@router.delete("/{facility_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{facility_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Deactivate facility")
 def delete_facility(
     facility_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
+    """Soft-deactivates a facility to preserve historical inventory and audit integrity (NFR-02.3)."""
     repo = FacilityRepository(db)
     facility = repo.get(facility_id)
     if not facility:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Facility not found")
-    repo.delete(facility)
+    facility.is_active = False
+    db.commit()
+    AuditService.log_action(
+        db,
+        action="DEACTIVATE_FACILITY",
+        entity_type="Facility",
+        user_id=admin.id,
+        entity_id=str(facility.id),
+        ip_address=get_client_ip(request),
+        details={"code": facility.code, "name": facility.name},
+    )
     return None
 

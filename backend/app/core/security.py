@@ -213,6 +213,7 @@ class AuthRateLimiter:
 
 
 auth_rate_limiter = AuthRateLimiter()
+api_rate_limiter = AuthRateLimiter(max_attempts=120, window_seconds=60)
 
 
 def validate_password_strength(password: str) -> Optional[str]:

@@ -18,6 +18,7 @@ from app.core.exceptions import (
     UnauthorizedActionException,
 )
 from app.core.logging import setup_logging, logger
+from app.core.security import api_rate_limiter
 from app.database.connection import check_database_connection, engine, SessionLocal
 from app.database.base import Base
 from app.database.session import get_db
@@ -35,7 +36,14 @@ async def lifespan(app: FastAPI):
     settings.validate_production_security()
     logger.info("Initializing %s Backend Services...", settings.PROJECT_NAME)
     is_healthy, msg = check_database_connection()
-    if is_healthy:
+    if settings.ENVIRONMENT.lower() == "production":
+        if not is_healthy:
+            logger.warning("Database not connected during production startup (%s).", msg)
+        elif settings.INITIAL_ADMIN_PASSWORD == "Admin123!Secure":
+            logger.warning(
+                "SECURITY WARNING: INITIAL_ADMIN_PASSWORD is still set to the default development password."
+            )
+    elif is_healthy:
         try:
             Base.metadata.create_all(bind=engine)
             logger.info("Database schemas verified/created.")
@@ -99,6 +107,23 @@ _APP_START_TS = time.time()
 async def add_security_headers(request, call_next):
     global _HTTP_REQUESTS_TOTAL, _HTTP_ERRORS_5XX_TOTAL, _HTTP_LATENCY_SECONDS_SUM
     started = time.perf_counter()
+
+    # Enforce per-IP sliding-window rate limit on API routes (NFR-01.4)
+    if request.url.path.startswith(settings.API_V1_STR) and not request.url.path.startswith(f"{settings.API_V1_STR}/health"):
+        client_host = (
+            request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+            or (request.client.host if request.client else "local")
+        )
+        allowed, retry_after = api_rate_limiter.is_allowed(f"api:{client_host}")
+        if not allowed:
+            return JSONResponse(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                content={"detail": "Rate limit exceeded. Please retry shortly."},
+                headers={"Retry-After": str(retry_after)},
+            )
+        if settings.ENVIRONMENT.lower() != "testing":
+            api_rate_limiter.record_failure(f"api:{client_host}")
+
     response = await call_next(request)
     elapsed = max(0.0, time.perf_counter() - started)
     if request.url.path != "/metrics":
