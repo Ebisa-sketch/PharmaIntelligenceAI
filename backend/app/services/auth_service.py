@@ -1,6 +1,6 @@
 from datetime import timedelta
 from typing import Optional
-from jose import JWTError, jwt
+from jwt.exceptions import PyJWTError as JWTError
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.security import (

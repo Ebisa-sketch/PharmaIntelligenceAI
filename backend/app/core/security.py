@@ -9,7 +9,8 @@ import time
 from typing import Any, Deque, Dict, Optional, Sequence, Union
 import uuid
 import bcrypt
-from jose import JWTError, jwt
+import jwt
+from jwt.exceptions import PyJWTError as JWTError
 from app.core.config import settings
 
 _REVOKED_LOCK = threading.Lock()
@@ -42,6 +43,9 @@ def decode_jwt_token(
     verify_exp: bool = True,
 ) -> Dict[str, Any]:
     """Decode and strictly validate JWT signature, algorithm, issuer, audience, and claims."""
+    required_claims = ["sub", "iat"]
+    if verify_exp:
+        required_claims.append("exp")
     payload = jwt.decode(
         token,
         settings.SECRET_KEY,
@@ -52,9 +56,7 @@ def decode_jwt_token(
             "verify_exp": verify_exp,
             "verify_iat": True,
             "verify_nbf": True,
-            "require_exp": verify_exp,
-            "require_iat": True,
-            "require_sub": True,
+            "require": required_claims,
         },
     )
     if expected_type is not None and payload.get("type") != expected_type:

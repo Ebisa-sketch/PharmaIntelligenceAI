@@ -173,7 +173,7 @@ def test_rate_limiter_password_strength_and_csv_sanitization():
 
 
 def test_jwt_claims_refresh_rotation_recovery_and_long_passwords(client: TestClient, db_session: Session):
-    from jose import jwt
+    import jwt
     from app.core.config import settings
     from app.core.security import verify_password
 
