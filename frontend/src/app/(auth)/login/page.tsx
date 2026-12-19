@@ -6,11 +6,13 @@ import { useAuth } from '@/context/AuthContext';
 import { Shield, Lock, Mail, ArrowRight, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 
+const IS_PRODUCTION = process.env.NEXT_PUBLIC_APP_ENV === 'production';
+
 export default function LoginPage() {
   const router = useRouter();
   const { login } = useAuth();
-  const [email, setEmail] = useState('admin@pharmaintelligence.et');
-  const [password, setPassword] = useState('Admin123!Secure');
+  const [email, setEmail] = useState(IS_PRODUCTION ? '' : 'admin@pharmaintelligence.et');
+  const [password, setPassword] = useState(IS_PRODUCTION ? '' : 'Admin123!Secure');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -114,36 +116,38 @@ export default function LoginPage() {
           </Button>
         </form>
 
-        {/* Quick Demo Fill Buttons */}
-        <div className="pt-4 border-t border-slate-200/80">
-          <div className="text-xs font-medium text-slate-500 mb-2.5 text-center">
-            Quick-Login Demo Accounts:
+        {/* Quick Demo Fill Buttons (non-production builds only) */}
+        {!IS_PRODUCTION && (
+          <div className="pt-4 border-t border-slate-200/80">
+            <div className="text-xs font-medium text-slate-500 mb-2.5 text-center">
+              Quick-Login Demo Accounts:
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setDemoAccount('admin@pharmaintelligence.et', 'Admin123!Secure')}
+                className="p-2 border border-slate-200 rounded-lg text-slate-700 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-left transition-colors"
+              >
+                <div className="font-semibold text-blue-700 flex items-center gap-1">
+                  <CheckCircle2 className="w-3 h-3 text-blue-600" />
+                  Admin (National)
+                </div>
+                <div className="text-[10px] text-slate-400 mt-0.5 truncate">Tikur Anbessa</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDemoAccount('manager.tash@pharmaintelligence.et', 'Manager123!Secure')}
+                className="p-2 border border-slate-200 rounded-lg text-slate-700 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-left transition-colors"
+              >
+                <div className="font-semibold text-emerald-700 flex items-center gap-1">
+                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                  Pharmacy Manager
+                </div>
+                <div className="text-[10px] text-slate-400 mt-0.5 truncate">Hospital Level</div>
+              </button>
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <button
-              type="button"
-              onClick={() => setDemoAccount('admin@pharmaintelligence.et', 'Admin123!Secure')}
-              className="p-2 border border-slate-200 rounded-lg text-slate-700 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-left transition-colors"
-            >
-              <div className="font-semibold text-blue-700 flex items-center gap-1">
-                <CheckCircle2 className="w-3 h-3 text-blue-600" />
-                Admin (National)
-              </div>
-              <div className="text-[10px] text-slate-400 mt-0.5 truncate">Tikur Anbessa</div>
-            </button>
-            <button
-              type="button"
-              onClick={() => setDemoAccount('manager.tash@pharmaintelligence.et', 'Manager123!Secure')}
-              className="p-2 border border-slate-200 rounded-lg text-slate-700 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-left transition-colors"
-            >
-              <div className="font-semibold text-emerald-700 flex items-center gap-1">
-                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                Pharmacy Manager
-              </div>
-              <div className="text-[10px] text-slate-400 mt-0.5 truncate">Hospital Level</div>
-            </button>
-          </div>
-        </div>
+        )}
 
         {/* Security Notice */}
         <div className="text-center text-[11px] text-slate-400">

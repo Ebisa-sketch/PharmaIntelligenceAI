@@ -61,12 +61,17 @@ class MedicineRepository:
         status: Optional[str] = None,
         skip: int = 0,
         limit: int = 100,
+        facility_ids: Optional[List[int]] = None,
     ) -> List[Batch]:
         stmt = select(Batch)
         if medicine_id:
             stmt = stmt.where(Batch.medicine_id == medicine_id)
         if facility_id:
             stmt = stmt.where(Batch.facility_id == facility_id)
+        elif facility_ids is not None:
+            if not facility_ids:
+                return []
+            stmt = stmt.where(Batch.facility_id.in_(facility_ids))
         if status:
             stmt = stmt.where(Batch.status == status)
         stmt = stmt.offset(skip).limit(limit)

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database.session import get_db
 from app.services.notification_service import NotificationService
-from app.api.dependencies import get_current_user, resolve_scoped_facility_id
+from app.api.dependencies import get_current_user, resolve_scoped_facility_ids
 from app.models.auth_persistence import NotificationRead
 from app.models.user import User
 
@@ -25,9 +25,9 @@ def get_notifications(
     batch expiry, redistribution proposals, and data quality anomalies,
     enriched with DB-persisted per-user read status.
     """
-    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
+    scoped_ids = resolve_scoped_facility_ids(current_user, facility_id, db=db)
     service = NotificationService(db)
-    items = service.get_active_notifications(facility_id=scoped_facility_id, limit=limit)
+    items = service.get_active_notifications(facility_ids=scoped_ids, limit=limit)
 
     read_keys = set(
         db.scalars(
@@ -72,9 +72,9 @@ def mark_all_notifications_read(
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Persists read receipts for all active notifications in the user's scope."""
-    scoped_facility_id = resolve_scoped_facility_id(current_user, None)
+    scoped_ids = resolve_scoped_facility_ids(current_user, None, db=db)
     service = NotificationService(db)
-    items = service.get_active_notifications(facility_id=scoped_facility_id, limit=100)
+    items = service.get_active_notifications(facility_ids=scoped_ids, limit=100)
 
     existing_keys = set(
         db.scalars(

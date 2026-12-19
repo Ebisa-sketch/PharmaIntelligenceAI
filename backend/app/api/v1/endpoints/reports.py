@@ -11,11 +11,13 @@ from app.models.inventory import Inventory
 from app.models.batch import Batch
 from app.models.recommendation import RedistributionRecommendation
 from app.api.dependencies import (
+    check_facility_access,
     get_client_ip,
     get_current_user,
-    check_facility_access,
-    has_cross_facility_access,
-    resolve_scoped_facility_id,
+    get_user_region,
+    has_global_access,
+    is_regional_manager,
+    resolve_scoped_facility_ids,
 )
 from app.models.user import User
 from app.core.security import sanitize_csv_cell
@@ -31,7 +33,7 @@ def get_system_summary(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    scoped_facility_id = resolve_scoped_facility_id(current_user, None)
+    scoped_ids = resolve_scoped_facility_ids(current_user, None, db=db)
 
     fac_query = db.query(Facility)
     inv_query = db.query(Inventory)
@@ -40,14 +42,29 @@ def get_system_summary(
         RedistributionRecommendation.status == "Pending"
     )
 
-    if scoped_facility_id is not None:
-        fac_query = fac_query.filter(Facility.id == scoped_facility_id)
-        inv_query = inv_query.filter(Inventory.facility_id == scoped_facility_id)
-        batch_query = batch_query.filter(Batch.facility_id == scoped_facility_id)
-        rec_query = rec_query.filter(
-            (RedistributionRecommendation.source_facility_id == scoped_facility_id)
-            | (RedistributionRecommendation.target_facility_id == scoped_facility_id)
-        )
+    if scoped_ids is not None:
+        if not scoped_ids:
+            return {
+                "total_facilities": 0,
+                "total_inventory_items": 0,
+                "critical_stockouts": 0,
+                "active_monitored_batches": 0,
+                "pending_redistribution_recommendations": 0,
+                "average_dqi_score": 100.0,
+            }
+        fac_query = fac_query.filter(Facility.id.in_(scoped_ids))
+        inv_query = inv_query.filter(Inventory.facility_id.in_(scoped_ids))
+        batch_query = batch_query.filter(Batch.facility_id.in_(scoped_ids))
+        if is_regional_manager(current_user):
+            rec_query = rec_query.filter(
+                RedistributionRecommendation.source_facility_id.in_(scoped_ids),
+                RedistributionRecommendation.target_facility_id.in_(scoped_ids),
+            )
+        else:
+            rec_query = rec_query.filter(
+                RedistributionRecommendation.source_facility_id.in_(scoped_ids)
+                | RedistributionRecommendation.target_facility_id.in_(scoped_ids)
+            )
 
     facilities = fac_query.all()
     total_facilities = len(facilities)
@@ -109,18 +126,18 @@ def export_inventory_csv(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
+    scoped_ids = resolve_scoped_facility_ids(current_user, facility_id, db=db)
 
     query = db.query(Inventory).join(Facility).join(Medicine)
-    if scoped_facility_id is not None:
-        query = query.filter(Inventory.facility_id == scoped_facility_id)
+    if scoped_ids is not None:
+        query = query.filter(Inventory.facility_id.in_(scoped_ids)) if scoped_ids else query.filter(Inventory.facility_id == -1)
     inventories = query.all()
     AuditService.log_action(
         db,
         action="EXPORT_REPORT_CSV",
         entity_type="InventoryReport",
         user_id=current_user.id,
-        details={"report": "inventory", "facility_id": scoped_facility_id, "rows": len(inventories)},
+        details={"report": "inventory", "facility_id": facility_id, "rows": len(inventories)},
     )
 
     output = io.StringIO()
@@ -175,18 +192,18 @@ def export_stockouts_csv(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
+    scoped_ids = resolve_scoped_facility_ids(current_user, facility_id, db=db)
 
     query = db.query(Inventory).join(Facility).join(Medicine)
-    if scoped_facility_id is not None:
-        query = query.filter(Inventory.facility_id == scoped_facility_id)
+    if scoped_ids is not None:
+        query = query.filter(Inventory.facility_id.in_(scoped_ids)) if scoped_ids else query.filter(Inventory.facility_id == -1)
     inventories = query.all()
     AuditService.log_action(
         db,
         action="EXPORT_REPORT_CSV",
         entity_type="StockoutReport",
         user_id=current_user.id,
-        details={"report": "stockouts", "facility_id": scoped_facility_id, "rows": len(inventories)},
+        details={"report": "stockouts", "facility_id": facility_id, "rows": len(inventories)},
     )
 
     output = io.StringIO()
@@ -245,11 +262,11 @@ def export_expiries_csv(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
+    scoped_ids = resolve_scoped_facility_ids(current_user, facility_id, db=db)
 
     query = db.query(Batch).join(Facility).join(Medicine)
-    if scoped_facility_id is not None:
-        query = query.filter(Batch.facility_id == scoped_facility_id)
+    if scoped_ids is not None:
+        query = query.filter(Batch.facility_id.in_(scoped_ids)) if scoped_ids else query.filter(Batch.facility_id == -1)
     if status_filter:
         query = query.filter(Batch.status == status_filter)
     batches = query.all()
@@ -258,7 +275,7 @@ def export_expiries_csv(
         action="EXPORT_REPORT_CSV",
         entity_type="ExpiryReport",
         user_id=current_user.id,
-        details={"report": "expiries", "facility_id": scoped_facility_id, "rows": len(batches)},
+        details={"report": "expiries", "facility_id": facility_id, "rows": len(batches)},
     )
 
     output = io.StringIO()
@@ -316,11 +333,20 @@ def export_transfers_csv(
     query = db.query(RedistributionRecommendation).join(
         Medicine, RedistributionRecommendation.medicine_id == Medicine.id
     )
-    if not has_cross_facility_access(current_user) and current_user.facility_id is not None:
-        query = query.filter(
-            (RedistributionRecommendation.source_facility_id == current_user.facility_id)
-            | (RedistributionRecommendation.target_facility_id == current_user.facility_id)
-        )
+    scoped_ids = resolve_scoped_facility_ids(current_user, None, db=db)
+    if not has_global_access(current_user):
+        if not scoped_ids:
+            query = query.filter(RedistributionRecommendation.id == -1)
+        elif is_regional_manager(current_user):
+            query = query.filter(
+                RedistributionRecommendation.source_facility_id.in_(scoped_ids),
+                RedistributionRecommendation.target_facility_id.in_(scoped_ids),
+            )
+        else:
+            query = query.filter(
+                RedistributionRecommendation.source_facility_id.in_(scoped_ids)
+                | RedistributionRecommendation.target_facility_id.in_(scoped_ids)
+            )
     if status_filter:
         query = query.filter(RedistributionRecommendation.status == status_filter)
     recs = query.order_by(RedistributionRecommendation.created_at.desc()).all()
@@ -383,7 +409,7 @@ def export_executive_pdf(
     current_user: User = Depends(get_current_user),
 ):
     """Exports an executive pharmaceutical supply-chain PDF summary (FR-11.1, FR-11.2)."""
-    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
+    scoped_ids = resolve_scoped_facility_ids(current_user, facility_id, db=db)
 
     fac_query = db.query(Facility)
     inv_query = db.query(Inventory)
@@ -393,16 +419,33 @@ def export_executive_pdf(
     )
 
     scope_label = "National Multi-Facility Network"
-    if scoped_facility_id is not None:
-        fac = db.get(Facility, scoped_facility_id)
-        scope_label = f"{fac.name} ({fac.region})" if fac else f"Facility #{scoped_facility_id}"
-        fac_query = fac_query.filter(Facility.id == scoped_facility_id)
-        inv_query = inv_query.filter(Inventory.facility_id == scoped_facility_id)
-        batch_query = batch_query.filter(Batch.facility_id == scoped_facility_id)
-        rec_query = rec_query.filter(
-            (RedistributionRecommendation.source_facility_id == scoped_facility_id)
-            | (RedistributionRecommendation.target_facility_id == scoped_facility_id)
-        )
+    if facility_id is not None:
+        fac = db.get(Facility, facility_id)
+        scope_label = f"{fac.name} ({fac.region})" if fac else f"Facility #{facility_id}"
+    elif is_regional_manager(current_user):
+        region = get_user_region(current_user, db=db)
+        scope_label = f"{region} Regional Network" if region else "Regional Network"
+
+    if scoped_ids is not None:
+        if not scoped_ids:
+            fac_query = fac_query.filter(Facility.id == -1)
+            inv_query = inv_query.filter(Inventory.facility_id == -1)
+            batch_query = batch_query.filter(Batch.facility_id == -1)
+            rec_query = rec_query.filter(RedistributionRecommendation.id == -1)
+        else:
+            fac_query = fac_query.filter(Facility.id.in_(scoped_ids))
+            inv_query = inv_query.filter(Inventory.facility_id.in_(scoped_ids))
+            batch_query = batch_query.filter(Batch.facility_id.in_(scoped_ids))
+            if is_regional_manager(current_user):
+                rec_query = rec_query.filter(
+                    RedistributionRecommendation.source_facility_id.in_(scoped_ids),
+                    RedistributionRecommendation.target_facility_id.in_(scoped_ids),
+                )
+            else:
+                rec_query = rec_query.filter(
+                    RedistributionRecommendation.source_facility_id.in_(scoped_ids)
+                    | RedistributionRecommendation.target_facility_id.in_(scoped_ids)
+                )
 
     facilities = fac_query.all()
     inventories = inv_query.all()
@@ -458,7 +501,7 @@ def export_executive_pdf(
         entity_type="ExecutiveReport",
         user_id=current_user.id,
         ip_address=get_client_ip(request),
-        details={"facility_id": scoped_facility_id, "dqi": avg_dqi},
+        details={"facility_id": facility_id, "dqi": avg_dqi},
     )
 
     return Response(

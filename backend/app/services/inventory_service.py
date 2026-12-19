@@ -35,24 +35,37 @@ ACTIVE_RESERVATION_STATUSES = ("Approved", "In_Transit")
 
 
 def is_sqlite_lock_error(exc: OperationalError) -> bool:
-    """Detect transient SQLite lock/busy/snapshot errors eligible for short retry."""
+    """Detect transient SQLite/PostgreSQL lock, busy, or serialization errors eligible for retry."""
     msg = str(exc).lower()
-    return any(token in msg for token in ("database is locked", "database table is locked", "busy", "snapshot"))
+    return any(
+        token in msg
+        for token in (
+            "database is locked",
+            "database table is locked",
+            "busy",
+            "snapshot",
+            "deadlock detected",
+            "could not serialize",
+            "lock timeout",
+        )
+    )
 
 
 def run_with_concurrency_retry(db: Session, operation: Callable[[], T], max_attempts: int = 4) -> T:
-    """Execute a transactional callable, retrying only on transient SQLite lock contention."""
+    """Execute a transactional callable, retrying only on transient lock/serialization contention."""
     for attempt in range(max_attempts):
         try:
             return operation()
         except OperationalError as exc:
             db.rollback()
-            if attempt < max_attempts - 1 and is_sqlite_lock_error(exc):
-                time.sleep(0.015 * (attempt + 1) + random.uniform(0.0, 0.015))
-                continue
-            raise ConcurrentModificationException(
-                "Concurrent modification conflict on inventory operation; please retry."
-            ) from exc
+            if is_sqlite_lock_error(exc):
+                if attempt < max_attempts - 1:
+                    time.sleep(0.015 * (attempt + 1) + random.uniform(0.0, 0.015))
+                    continue
+                raise ConcurrentModificationException(
+                    "Concurrent modification conflict on inventory operation; please retry."
+                ) from exc
+            raise
     raise ConcurrentModificationException("Concurrent modification conflict; please retry.")
 
 
@@ -762,6 +775,7 @@ class InventoryService:
         facility_id: Optional[int] = None,
         user_id: Optional[int] = None,
         ip_address: Optional[str] = None,
+        facility_ids: Optional[List[int]] = None,
     ) -> dict:
         """
         Transitions past-expiry Active batches to Expired atomically, cancels unexecuted
@@ -780,6 +794,16 @@ class InventoryService:
                 )
                 if facility_id is not None:
                     stmt = stmt.where(Batch.facility_id == facility_id)
+                elif facility_ids is not None:
+                    if not facility_ids:
+                        return {
+                            "batches_expired": 0,
+                            "units_expired": 0.0,
+                            "estimated_value_lost_etb": 0.0,
+                            "recommendations_cancelled": 0,
+                            "expired_batch_ids": [],
+                        }
+                    stmt = stmt.where(Batch.facility_id.in_(facility_ids))
                 expired_batches = list(self.db.scalars(stmt).all())
 
                 expired_ids: List[int] = []
@@ -881,6 +905,7 @@ class InventoryService:
         window_days: int = 90,
         user_id: Optional[int] = None,
         ip_address: Optional[str] = None,
+        facility_ids: Optional[List[int]] = None,
     ) -> dict:
         """Recomputes rolling monthly consumption velocity from historical outbound ledger transactions."""
         if window_days <= 0:
@@ -892,6 +917,10 @@ class InventoryService:
             inv_query = select(Inventory)
             if facility_id is not None:
                 inv_query = inv_query.where(Inventory.facility_id == facility_id)
+            elif facility_ids is not None:
+                if not facility_ids:
+                    return {"inventories_updated": 0, "window_days": window_days}
+                inv_query = inv_query.where(Inventory.facility_id.in_(facility_ids))
             inventories = list(self.db.scalars(inv_query).all())
 
             updated_count = 0

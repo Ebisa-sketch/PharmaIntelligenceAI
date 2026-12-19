@@ -8,8 +8,10 @@ from app.core.exceptions import (
     ConcurrentModificationException,
     DataQualityValidationError,
     EntityNotFoundException,
+    ForbiddenActionException,
     UnauthorizedActionException,
 )
+from app.models.user import User
 from app.ml.redistribution_optimizer import MILPRedistributionOptimizer, haversine_distance_km
 from app.ml.simulation_scenarios import RedistributionSimulator
 from app.models.audit_log import AuditLog
@@ -86,6 +88,74 @@ class RedistributionService:
             raise EntityNotFoundException(f"Recommendation #{recommendation_id} not found.")
         return rec
 
+    def _resolve_actor_scope(self, actor: Optional[User]) -> Tuple[str, Optional[str], Optional[List[int]]]:
+        """Return (role_name, actor_region, permitted_facility_ids_or_None) for service-layer authorization."""
+        if actor is None:
+            return "system", None, None
+        role_name = actor.role.name if actor.role else ""
+        if role_name in {"admin", "system_admin", "data_analyst", "auditor"}:
+            return role_name, None, None
+        if role_name in {"regional_manager", "regional_supply_chain_manager"}:
+            fac = actor.facility or (self.db.get(Facility, actor.facility_id) if actor.facility_id else None)
+            region = fac.region if fac else None
+            if not region:
+                return role_name, None, []
+            fac_ids = [
+                int(fid)
+                for fid in self.db.scalars(select(Facility.id).where(Facility.region == region)).all()
+            ]
+            return role_name, region, fac_ids
+        if actor.facility_id is not None:
+            return role_name, None, [int(actor.facility_id)]
+        return role_name, None, []
+
+    def _authorize_recommendation_access(
+        self,
+        actor: Optional[User],
+        rec: RedistributionRecommendation,
+        write: bool = False,
+        require_source_only: bool = False,
+    ) -> None:
+        """Enforce RBAC and facility/regional ownership inside the service layer."""
+        if actor is None:
+            return
+        role_name, region, permitted_ids = self._resolve_actor_scope(actor)
+        if write and role_name not in {
+            "admin",
+            "system_admin",
+            "regional_manager",
+            "regional_supply_chain_manager",
+            "pharmacy_manager",
+            "facility_pharmacy_manager",
+        }:
+            raise ForbiddenActionException(
+                f"Role '{role_name}' is not permitted to modify redistribution recommendations."
+            )
+        if permitted_ids is None:
+            return
+        if role_name in {"regional_manager", "regional_supply_chain_manager"}:
+            if (
+                rec.source_facility_id not in permitted_ids
+                or rec.target_facility_id not in permitted_ids
+            ):
+                raise ForbiddenActionException(
+                    f"Access denied: transfer belongs outside regional manager's '{region}' scope."
+                )
+            return
+        if require_source_only:
+            if rec.source_facility_id not in permitted_ids:
+                raise ForbiddenActionException(
+                    "Access denied: you can only propose outbound transfers from your own facility."
+                )
+            return
+        if (
+            rec.source_facility_id not in permitted_ids
+            and rec.target_facility_id not in permitted_ids
+        ):
+            raise ForbiddenActionException(
+                "Access denied: transfer recommendation belongs to external facilities."
+            )
+
     def _validate_transfer_facilities(self, rec: RedistributionRecommendation) -> None:
         if rec.source_facility_id == rec.target_facility_id:
             raise UnauthorizedActionException("Source and target facilities must be distinct.")
@@ -107,8 +177,18 @@ class RedistributionService:
         req_in: RedistributionRequest,
         user_id: int,
         ip_address: Optional[str] = None,
+        actor: Optional[User] = None,
     ) -> RedistributionDetailResponse:
         """Creates a clinician-initiated Pending transfer proposal after validating donor stock and batch availability."""
+        if actor is not None:
+            probe_rec = RedistributionRecommendation(
+                source_facility_id=req_in.source_facility_id,
+                target_facility_id=req_in.target_facility_id,
+                medicine_id=req_in.medicine_id,
+                quantity_recommended=req_in.quantity_recommended,
+                rationale=req_in.rationale,
+            )
+            self._authorize_recommendation_access(actor, probe_rec, write=True, require_source_only=True)
         if req_in.quantity_recommended <= 0:
             raise DataQualityValidationError("Recommended transfer quantity must be greater than zero.")
         if req_in.source_facility_id == req_in.target_facility_id:
@@ -239,28 +319,62 @@ class RedistributionService:
         params: RedistributionOptimizationRun,
         user_id: Optional[int] = None,
         ip_address: Optional[str] = None,
+        actor: Optional[User] = None,
     ) -> List[RedistributionRecommendation]:
         """
         Solves the Mixed-Integer Linear Programming (MILP) redistribution optimization
         and persists all generated recommendations atomically in a single transaction.
         """
         today = date.today()
+        effective_region = params.region
+        allowed_facility_ids: Optional[List[int]] = None
+
+        if actor is not None:
+            role_name, actor_region, permitted_ids = self._resolve_actor_scope(actor)
+            if role_name not in {
+                "admin",
+                "system_admin",
+                "regional_manager",
+                "regional_supply_chain_manager",
+            }:
+                raise ForbiddenActionException(
+                    "Only administrators or regional supply-chain managers may execute network optimization."
+                )
+            if role_name in {"regional_manager", "regional_supply_chain_manager"}:
+                if not actor_region or not permitted_ids:
+                    raise ForbiddenActionException(
+                        "Regional manager lacks an assigned region for optimization."
+                    )
+                if params.region and params.region != actor_region:
+                    raise ForbiddenActionException(
+                        f"Regional manager cannot optimize external region '{params.region}'."
+                    )
+                effective_region = actor_region
+                allowed_facility_ids = permitted_ids
+
         fac_query = self.db.query(Facility).filter(Facility.is_active == True)
-        if params.region:
-            fac_query = fac_query.filter(Facility.region == params.region)
+        if effective_region:
+            fac_query = fac_query.filter(Facility.region == effective_region)
+        if allowed_facility_ids is not None:
+            fac_query = fac_query.filter(Facility.id.in_(allowed_facility_ids))
         facilities = fac_query.all()
+        scoped_fac_ids = [f.id for f in facilities]
 
         medicines = self.db.query(Medicine).all()
-        inventories = self.db.query(Inventory).all()
-        batches = (
-            self.db.query(Batch)
-            .filter(
-                Batch.status == "Active",
-                Batch.quantity_remaining > 0,
-                Batch.expiry_date >= today,
-            )
-            .all()
+        inv_query = self.db.query(Inventory)
+        batch_query = self.db.query(Batch).filter(
+            Batch.status == "Active",
+            Batch.quantity_remaining > 0,
+            Batch.expiry_date >= today,
         )
+        if effective_region or allowed_facility_ids is not None:
+            if not scoped_fac_ids:
+                return []
+            inv_query = inv_query.filter(Inventory.facility_id.in_(scoped_fac_ids))
+            batch_query = batch_query.filter(Batch.facility_id.in_(scoped_fac_ids))
+
+        inventories = inv_query.all()
+        batches = batch_query.all()
         reserved_by_batch = self._get_approved_batch_reservations_map()
 
         config = self.db.query(SystemConfiguration).order_by(SystemConfiguration.id.asc()).first()
@@ -379,7 +493,7 @@ class RedistributionService:
                     ip_address=ip_address,
                     details=json.dumps(
                         {
-                            "region": params.region,
+                            "region": effective_region,
                             "max_distance_km": effective_max_distance_km,
                             "min_expiry_months": params.min_expiry_months,
                             "recommendations_created": len(persisted_recs),
@@ -403,9 +517,25 @@ class RedistributionService:
         priority: Optional[str] = None,
         skip: int = 0,
         limit: int = 100,
+        actor: Optional[User] = None,
     ) -> List[RedistributionResponse]:
-        """Lists recommendations with facility and medicine entity names."""
+        """Lists recommendations with facility and medicine entity names, enforcing actor scope."""
         query = self.db.query(RedistributionRecommendation)
+        if actor is not None:
+            role_name, _, permitted_ids = self._resolve_actor_scope(actor)
+            if permitted_ids is not None:
+                if not permitted_ids:
+                    return []
+                if role_name in {"regional_manager", "regional_supply_chain_manager"}:
+                    query = query.filter(
+                        RedistributionRecommendation.source_facility_id.in_(permitted_ids),
+                        RedistributionRecommendation.target_facility_id.in_(permitted_ids),
+                    )
+                else:
+                    query = query.filter(
+                        RedistributionRecommendation.source_facility_id.in_(permitted_ids)
+                        | RedistributionRecommendation.target_facility_id.in_(permitted_ids)
+                    )
         if facility_id:
             query = query.filter(
                 (RedistributionRecommendation.source_facility_id == facility_id)
@@ -427,11 +557,14 @@ class RedistributionService:
         )
         return self.serialize_recommendations(recs)
 
-    def get_recommendation_detail(self, recommendation_id: int) -> RedistributionDetailResponse:
+    def get_recommendation_detail(
+        self, recommendation_id: int, actor: Optional[User] = None
+    ) -> RedistributionDetailResponse:
         """Retrieves single recommendation with mathematical verification proof."""
         rec = self.repo.get_recommendation(recommendation_id)
         if not rec:
             raise EntityNotFoundException(f"Recommendation #{recommendation_id} not found.")
+        self._authorize_recommendation_access(actor, rec, write=False)
 
         med = rec.medicine
         source_fac = rec.source_facility
@@ -515,6 +648,7 @@ class RedistributionService:
         rationale: Optional[str] = None,
         approved_quantity: Optional[float] = None,
         ip_address: Optional[str] = None,
+        actor: Optional[User] = None,
     ) -> RedistributionDetailResponse:
         """
         Atomically approves a pending transfer recommendation, validating donor usable stock
@@ -523,6 +657,7 @@ class RedistributionService:
         def _execute() -> int:
             try:
                 rec = self._lock_recommendation(recommendation_id)
+                self._authorize_recommendation_access(actor, rec, write=True)
                 if rec.status != "Pending":
                     raise UnauthorizedActionException(
                         f"Cannot approve recommendation with status '{rec.status}'."
@@ -705,6 +840,7 @@ class RedistributionService:
         user_id: int,
         reason: str,
         ip_address: Optional[str] = None,
+        actor: Optional[User] = None,
     ) -> RedistributionDetailResponse:
         """Atomically rejects a Pending or Approved recommendation and releases any reserved stock."""
         clean_reason = (reason or "").strip()
@@ -714,6 +850,7 @@ class RedistributionService:
         def _execute() -> int:
             try:
                 rec = self._lock_recommendation(recommendation_id)
+                self._authorize_recommendation_access(actor, rec, write=True)
                 if rec.status not in ("Pending", "Approved"):
                     raise UnauthorizedActionException(
                         f"Cannot reject recommendation with status '{rec.status}'."
@@ -876,7 +1013,11 @@ class RedistributionService:
         return recip_batch
 
     def execute_transfer(
-        self, recommendation_id: int, user_id: int, ip_address: Optional[str] = None
+        self,
+        recommendation_id: int,
+        user_id: int,
+        ip_address: Optional[str] = None,
+        actor: Optional[User] = None,
     ) -> RedistributionDetailResponse:
         """
         Atomically executes an Approved lateral inventory transfer:
@@ -888,6 +1029,7 @@ class RedistributionService:
         def _execute() -> int:
             try:
                 rec = self._lock_recommendation(recommendation_id)
+                self._authorize_recommendation_access(actor, rec, write=True)
                 if rec.status != "Approved":
                     raise UnauthorizedActionException("Only Approved recommendations can be executed.")
                 self._validate_transfer_facilities(rec)
@@ -1090,12 +1232,30 @@ class RedistributionService:
         executed_id = run_with_concurrency_retry(self.db, _execute)
         return self.get_recommendation_detail(executed_id)
 
-    def run_simulation(self, request: SimulationScenarioRequest) -> SimulationScenarioResponse:
-        """Executes what-if comparative simulation scenarios."""
-        facilities = self.db.query(Facility).filter(Facility.is_active == True).all()
+    def run_simulation(
+        self, request: SimulationScenarioRequest, actor: Optional[User] = None
+    ) -> SimulationScenarioResponse:
+        """Executes what-if comparative simulation scenarios scoped to the actor's authorized facilities."""
+        fac_query = self.db.query(Facility).filter(Facility.is_active == True)
+        inv_query = self.db.query(Inventory)
+        batch_query = self.db.query(Batch).filter(Batch.quantity_remaining > 0)
+
+        if actor is not None:
+            _, _, permitted_ids = self._resolve_actor_scope(actor)
+            if permitted_ids is not None:
+                if not permitted_ids:
+                    fac_query = fac_query.filter(Facility.id == -1)
+                    inv_query = inv_query.filter(Inventory.facility_id == -1)
+                    batch_query = batch_query.filter(Batch.facility_id == -1)
+                else:
+                    fac_query = fac_query.filter(Facility.id.in_(permitted_ids))
+                    inv_query = inv_query.filter(Inventory.facility_id.in_(permitted_ids))
+                    batch_query = batch_query.filter(Batch.facility_id.in_(permitted_ids))
+
+        facilities = fac_query.all()
         medicines = self.db.query(Medicine).all()
-        inventories = self.db.query(Inventory).all()
-        batches = self.db.query(Batch).filter(Batch.quantity_remaining > 0).all()
+        inventories = inv_query.all()
+        batches = batch_query.all()
 
         fac_dicts = [{"id": f.id, "name": f.name, "latitude": f.latitude, "longitude": f.longitude} for f in facilities]
         med_dicts = [{"id": m.id, "name": m.name, "category": m.category, "minimum_stock_level": m.minimum_stock_level} for m in medicines]

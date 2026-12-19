@@ -34,15 +34,35 @@ export default function AuditLogsPage() {
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
+  const [totalItems, setTotalItems] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const itemsPerPage = 8;
 
   useEffect(() => {
     async function loadLogs() {
+      setIsLoading(true);
       try {
         const actionParam = selectedAction === 'All' ? undefined : selectedAction;
         const entityParam = selectedEntity === 'All' ? undefined : selectedEntity;
-        const data = await auditLogsApi.list(actionParam, entityParam, 100);
-        setLogs(data);
+        try {
+          const paged = await auditLogsApi.listPaginated(
+            currentPage,
+            itemsPerPage,
+            actionParam,
+            entityParam
+          );
+          setLogs(paged.items);
+          setTotalItems(paged.total);
+          setTotalPages(Math.max(1, paged.total_pages || 1));
+        } catch (err) {
+          if (process.env.NEXT_PUBLIC_APP_ENV === 'production') {
+            throw err;
+          }
+          const data = await auditLogsApi.list(actionParam, entityParam, 100);
+          setLogs(data);
+          setTotalItems(data.length);
+          setTotalPages(Math.max(1, Math.ceil(data.length / itemsPerPage)));
+        }
       } catch (err) {
         console.error('Failed to load audit logs:', err);
       } finally {
@@ -50,7 +70,7 @@ export default function AuditLogsPage() {
       }
     }
     loadLogs();
-  }, [selectedAction, selectedEntity]);
+  }, [selectedAction, selectedEntity, currentPage]);
 
   const filteredLogs = logs.filter((l) => {
     const q = searchQuery.toLowerCase();
@@ -61,11 +81,9 @@ export default function AuditLogsPage() {
     return actionMatch || entityMatch || userMatch || ipMatch;
   });
 
-  const totalPages = Math.ceil(filteredLogs.length / itemsPerPage);
-  const displayedLogs = filteredLogs.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
-  );
+  const displayedLogs = searchQuery.trim()
+    ? filteredLogs
+    : logs;
 
   const handleExportCSV = async () => {
     let csvContent = '';
@@ -138,7 +156,7 @@ export default function AuditLogsPage() {
           <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
             Total Audit Records
           </div>
-          <div className="text-2xl font-bold text-slate-900 mt-1">{logs.length} Events</div>
+          <div className="text-2xl font-bold text-slate-900 mt-1">{totalItems} Events</div>
           <div className="text-[11px] text-slate-500 mt-0.5">Retained in append-only storage</div>
         </div>
 
@@ -185,7 +203,10 @@ export default function AuditLogsPage() {
         <div>
           <select
             value={selectedAction}
-            onChange={(e) => setSelectedAction(e.target.value)}
+            onChange={(e) => {
+              setSelectedAction(e.target.value);
+              setCurrentPage(1);
+            }}
             className="w-full px-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800"
           >
             <option value="All">All Audit Actions</option>
@@ -284,7 +305,7 @@ export default function AuditLogsPage() {
           currentPage={currentPage}
           totalPages={totalPages}
           onPageChange={setCurrentPage}
-          totalItems={filteredLogs.length}
+          totalItems={searchQuery.trim() ? filteredLogs.length : totalItems}
           itemsPerPage={itemsPerPage}
         />
       </div>

@@ -151,29 +151,37 @@ class DemandForecaster:
         Classifies historical demand via Syntetos-Boylan, dispatches to appropriate model,
         and computes prediction intervals and uncertainty scores.
         """
-        classification = SyntetosBoylanClassifier.classify(historical_series)
+        clean_series = [
+            max(0.0, float(v)) if (v is not None and np.isfinite(float(v))) else 0.0
+            for v in (historical_series or [])
+        ]
+        if not clean_series:
+            clean_series = [0.0]
+        safe_horizon = max(1, min(24, int(horizon)))
+
+        classification = SyntetosBoylanClassifier.classify(clean_series)
         category = classification["category"]
         selected_model = model_override or classification["recommended_model"]
 
         if selected_model == "croston_sba" or category in ["intermittent", "lumpy"]:
-            point_forecasts = self.croston_sba(historical_series, horizon=horizon)
+            point_forecasts = self.croston_sba(clean_series, horizon=safe_horizon)
             active_model = "Croston-SBA"
         elif selected_model == "gradient_boosting" or category == "smooth":
-            point_forecasts = self.ml_forecast(historical_series, horizon=horizon)
+            point_forecasts = self.ml_forecast(clean_series, horizon=safe_horizon)
             active_model = "GradientBoostingRegressor"
         elif selected_model == "exponential_smoothing":
-            point_forecasts = self.exponential_smoothing(historical_series, horizon=horizon)
+            point_forecasts = self.exponential_smoothing(clean_series, horizon=safe_horizon)
             active_model = "ExponentialSmoothing"
         else:
             # Ensemble: Average ML and Moving Average
-            ml_pred = self.ml_forecast(historical_series, horizon=horizon)
-            sma_pred = self.moving_average(historical_series, horizon=horizon)
+            ml_pred = self.ml_forecast(clean_series, horizon=safe_horizon)
+            sma_pred = self.moving_average(clean_series, horizon=safe_horizon)
             point_forecasts = [round(0.6 * m + 0.4 * s, 2) for m, s in zip(ml_pred, sma_pred)]
             active_model = "Ensemble(GBM+SMA)"
 
         # Compute Uncertainty & Prediction Intervals (P10, P50, P90)
-        hist_std = float(np.std(historical_series)) if len(historical_series) > 1 else 1.0
-        hist_mean = float(np.mean(historical_series)) if historical_series else 1.0
+        hist_std = float(np.std(clean_series)) if len(clean_series) > 1 else 1.0
+        hist_mean = float(np.mean(clean_series)) if clean_series else 1.0
         cv = hist_std / hist_mean if hist_mean > 0 else 0.2
         uncertainty_factor = max(0.10, min(0.60, cv))
 
@@ -182,14 +190,14 @@ class DemandForecaster:
         p90 = [round(p * (1.0 + 1.28 * uncertainty_factor), 2) for p in p50]
 
         # In-sample backtesting metrics on holdout
-        metrics = self.evaluate_series(historical_series, model_type=selected_model)
+        metrics = self.evaluate_series(clean_series, model_type=selected_model)
 
         return {
             "model_type": active_model,
             "demand_category": category,
             "adi": classification["adi"],
             "cv2": classification["cv2"],
-            "horizon_months": horizon,
+            "horizon_months": safe_horizon,
             "point_forecasts": point_forecasts,
             "p10_lower": p10,
             "p50_median": p50,

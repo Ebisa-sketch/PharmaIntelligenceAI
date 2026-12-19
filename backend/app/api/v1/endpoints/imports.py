@@ -9,7 +9,7 @@ from app.api.dependencies import (
     get_current_user,
     check_facility_access,
     require_roles,
-    resolve_scoped_facility_id,
+    resolve_scoped_facility_ids,
 )
 from app.models.user import User
 from app.models.data_import import DataImport
@@ -110,10 +110,12 @@ def get_import_history(
     current_user: User = Depends(get_current_user),
 ):
     """Lists historical data import jobs and their recorded data quality metrics."""
-    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
+    scoped_ids = resolve_scoped_facility_ids(current_user, facility_id, db=db)
     query = db.query(DataImport)
-    if scoped_facility_id is not None:
-        query = query.filter(DataImport.facility_id == scoped_facility_id)
+    if scoped_ids is not None:
+        if not scoped_ids:
+            return []
+        query = query.filter(DataImport.facility_id.in_(scoped_ids))
 
     imports = query.order_by(DataImport.id.desc()).offset(skip).limit(limit).all()
     results = []

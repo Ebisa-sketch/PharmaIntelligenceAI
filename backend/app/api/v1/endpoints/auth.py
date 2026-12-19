@@ -18,6 +18,7 @@ from app.schemas.auth import (
     PasswordResetConfirm,
 )
 from app.core.security import (
+    account_lockout_limiter,
     auth_rate_limiter,
     create_password_reset_token,
     decode_jwt_token,
@@ -50,12 +51,12 @@ def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
     )
 
 
-def _enforce_rate_limit(key: str) -> None:
-    allowed, retry_after = auth_rate_limiter.is_allowed(key)
+def _enforce_rate_limit(key: str, limiter=auth_rate_limiter, detail: str = "Too many authentication attempts. Please try again later.") -> None:
+    allowed, retry_after = limiter.is_allowed(key)
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many authentication attempts. Please try again later.",
+            detail=detail,
             headers={"Retry-After": str(retry_after)},
         )
 
@@ -68,18 +69,36 @@ def login(
     db: Session = Depends(get_db),
 ):
     """OAuth2 compatible token login issuing access token + HttpOnly refresh cookie."""
-    rate_key = f"login:{get_client_ip(request) or 'local'}:{form_data.username.lower()}"
+    normalized_email = form_data.username.strip().lower()
+    client_ip = get_client_ip(request) or "local"
+    rate_key = f"login:{client_ip}:{normalized_email}"
+    lock_key = f"email:{normalized_email}"
     _enforce_rate_limit(rate_key)
+    _enforce_rate_limit(
+        lock_key,
+        limiter=account_lockout_limiter,
+        detail="Account temporarily locked due to repeated failed login attempts. Try again later.",
+    )
     service = AuthService(db)
-    user = service.authenticate_user(form_data.username, form_data.password)
+    user = service.authenticate_user(normalized_email, form_data.password)
     if not user:
         auth_rate_limiter.record_failure(rate_key)
+        account_lockout_limiter.record_failure(lock_key)
+        AuditService.log_action(
+            db,
+            "USER_LOGIN_FAILED",
+            "User",
+            entity_id=normalized_email,
+            ip_address=get_client_ip(request),
+            details={"email": normalized_email},
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
     auth_rate_limiter.reset(rate_key)
+    account_lockout_limiter.reset(lock_key)
     AuditService.log_action(
         db,
         "USER_LOGIN",
@@ -101,18 +120,36 @@ def login_json(
     db: Session = Depends(get_db),
 ):
     """Direct JSON body login for Single Page Applications with HttpOnly refresh cookie."""
-    rate_key = f"login:{get_client_ip(request) or 'local'}:{body.email.lower()}"
+    normalized_email = body.email.strip().lower()
+    client_ip = get_client_ip(request) or "local"
+    rate_key = f"login:{client_ip}:{normalized_email}"
+    lock_key = f"email:{normalized_email}"
     _enforce_rate_limit(rate_key)
+    _enforce_rate_limit(
+        lock_key,
+        limiter=account_lockout_limiter,
+        detail="Account temporarily locked due to repeated failed login attempts. Try again later.",
+    )
     service = AuthService(db)
-    user = service.authenticate_user(body.email, body.password)
+    user = service.authenticate_user(normalized_email, body.password)
     if not user:
         auth_rate_limiter.record_failure(rate_key)
+        account_lockout_limiter.record_failure(lock_key)
+        AuditService.log_action(
+            db,
+            "USER_LOGIN_FAILED",
+            "User",
+            entity_id=normalized_email,
+            ip_address=get_client_ip(request),
+            details={"email": normalized_email},
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
     auth_rate_limiter.reset(rate_key)
+    account_lockout_limiter.reset(lock_key)
     AuditService.log_action(
         db,
         "USER_LOGIN_JSON",
@@ -278,6 +315,7 @@ def reset_password(
     revoke_user_sessions(user.id, db=db)
     response.delete_cookie(key=REFRESH_COOKIE_NAME, path="/")
     auth_rate_limiter.reset(rate_key)
+    account_lockout_limiter.reset(f"email:{email}")
     AuditService.log_action(
         db,
         "PASSWORD_RESET_COMPLETED",

@@ -30,12 +30,15 @@ jobs:
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
-          if [ -f backend/requirements.txt ]; then pip install -r backend/requirements.txt; fi
-          pip install ruff pytest pytest-cov
+          if [ -f backend/requirements-dev.txt ]; then pip install -r backend/requirements-dev.txt; elif [ -f backend/requirements.txt ]; then pip install -r backend/requirements.txt; fi
 
       - name: Code Formatting & Linting (Ruff)
         working-directory: ./backend
         run: ruff check .
+
+      - name: Dependency Vulnerability Audit
+        working-directory: ./backend
+        run: pip-audit -r requirements.txt
 
       - name: Verify Alembic Migrations
         working-directory: ./backend

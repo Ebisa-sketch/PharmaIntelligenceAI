@@ -10,7 +10,7 @@ from app.api.dependencies import (
     get_client_ip,
     get_current_user,
     require_roles,
-    resolve_scoped_facility_id,
+    resolve_scoped_facility_ids,
 )
 from app.models.user import User
 
@@ -61,10 +61,10 @@ def reconcile_expired_batches(
     current_user: User = Depends(require_roles(["admin", "pharmacy_manager"])),
 ) -> Dict[str, Any]:
     """Marks expired Active batches as Expired, deducts unreserved stock, and logs bin-card audit records."""
-    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
+    scoped_ids = resolve_scoped_facility_ids(current_user, facility_id, db=db)
     service = InventoryService(db)
     return service.reconcile_expired_batches(
-        facility_id=scoped_facility_id,
+        facility_ids=scoped_ids,
         user_id=current_user.id,
         ip_address=get_client_ip(request),
     )

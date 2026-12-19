@@ -48,6 +48,39 @@ STOCKOUT_FEATURE_COLUMNS: List[str] = [
 
 _STOCKOUT_NOTE_RE = re.compile(r"demand=([\d.]+),\s*stockout_days=(\d+)")
 _LEADTIME_NOTE_RE = re.compile(r"lead time\s*(\d+)\s*days", re.IGNORECASE)
+_PER_FACILITY_FILENAME_RE = re.compile(r"^transactions_(ETH_[A-Z0-9]+(?:_[A-Z0-9]+)+)$", re.IGNORECASE)
+
+REQUIRED_TRANSACTION_COLUMNS: Tuple[str, ...] = (
+    "facility_code",
+    "medicine_code",
+    "transaction_type",
+    "quantity",
+    "transaction_date",
+)
+OPTIONAL_TRANSACTION_COLUMNS: Tuple[str, ...] = (
+    "batch_number",
+    "reference_number",
+    "notes",
+)
+CANONICAL_TRANSACTION_COLUMNS: List[str] = list(REQUIRED_TRANSACTION_COLUMNS) + list(
+    OPTIONAL_TRANSACTION_COLUMNS
+)
+TRANSACTION_DEDUP_COLUMNS: List[str] = [
+    "facility_code",
+    "medicine_code",
+    "transaction_type",
+    "quantity",
+    "transaction_date",
+    "batch_number",
+    "reference_number",
+]
+TRANSACTION_COLUMN_ALIASES: Dict[str, str] = {
+    "facilitycode": "facility_code",
+    "medicinecode": "medicine_code",
+    "transactiontype": "transaction_type",
+    "transactiondate": "transaction_date",
+    "reference_document": "reference_number",
+}
 
 
 def build_forecasting_features(
@@ -95,13 +128,114 @@ def build_forecasting_features(
     return combined
 
 
+def _normalize_column_name(col: object) -> str:
+    cleaned = re.sub(r"[\s\-]+", "_", str(col).strip().lower())
+    return TRANSACTION_COLUMN_ALIASES.get(cleaned, cleaned)
+
+
+def _extract_facility_code_from_path(source_path: Path | None) -> str | None:
+    """
+    Derives facility_code only from verified per-facility synthetic export filenames
+    matching 'transactions_ETH_<PARTS>.csv' (e.g., transactions_ETH_AA_TASH_01.csv -> ETH-AA-TASH-01).
+    """
+    if source_path is None:
+        return None
+    match = _PER_FACILITY_FILENAME_RE.match(source_path.stem)
+    if not match:
+        return None
+    return match.group(1).upper().replace("_", "-")
+
+
+def _empty_transaction_frame() -> pd.DataFrame:
+    return pd.DataFrame(columns=CANONICAL_TRANSACTION_COLUMNS)
+
+
+def normalize_transaction_frame(
+    df: pd.DataFrame,
+    source_name: str = "<dataframe>",
+    source_path: Path | None = None,
+) -> pd.DataFrame:
+    """
+    Validates and normalizes a single transaction dataset into the canonical schema
+    before concatenation. Raises ValueError when required identifiers/fields are missing.
+    """
+    if df is None:
+        raise ValueError(f"Transaction dataset '{source_name}' is None.")
+
+    normalized = df.copy()
+    normalized.columns = [_normalize_column_name(c) for c in normalized.columns]
+
+    if normalized.empty:
+        return _empty_transaction_frame()
+
+    if "facility_code" not in normalized.columns:
+        derived_code = _extract_facility_code_from_path(source_path)
+        if derived_code is None:
+            raise ValueError(
+                f"Missing required column 'facility_code' in transaction dataset '{source_name}'. "
+                f"Columns found: {list(normalized.columns)}"
+            )
+        normalized["facility_code"] = derived_code
+
+    missing_required = [c for c in REQUIRED_TRANSACTION_COLUMNS if c not in normalized.columns]
+    if missing_required:
+        raise ValueError(
+            f"Transaction dataset '{source_name}' is missing required columns {missing_required}. "
+            f"Columns found: {list(normalized.columns)}"
+        )
+
+    # Validate non-empty required identifier columns
+    for col in ("facility_code", "medicine_code", "transaction_type"):
+        series = normalized[col]
+        invalid_mask = series.isna() | (series.astype(str).str.strip() == "")
+        if invalid_mask.any():
+            raise ValueError(
+                f"Transaction dataset '{source_name}' contains {int(invalid_mask.sum())} row(s) "
+                f"with missing or blank required field '{col}'."
+            )
+        normalized[col] = series.astype(str).str.strip()
+
+    normalized["facility_code"] = normalized["facility_code"].str.upper()
+    normalized["transaction_type"] = normalized["transaction_type"].str.upper()
+    normalized["quantity"] = pd.to_numeric(normalized["quantity"], errors="raise")
+    if normalized["quantity"].isna().any():
+        raise ValueError(
+            f"Transaction dataset '{source_name}' contains missing values in required field 'quantity'."
+        )
+    normalized["transaction_date"] = pd.to_datetime(normalized["transaction_date"], errors="raise")
+    if normalized["transaction_date"].isna().any():
+        raise ValueError(
+            f"Transaction dataset '{source_name}' contains missing values in required field 'transaction_date'."
+        )
+
+    for opt_col in OPTIONAL_TRANSACTION_COLUMNS:
+        if opt_col not in normalized.columns:
+            normalized[opt_col] = ""
+        else:
+            normalized[opt_col] = normalized[opt_col].fillna("").astype(str).str.strip()
+
+    return normalized[CANONICAL_TRANSACTION_COLUMNS].copy()
+
+
 def _load_all_ethiopian_transactions(raw_dir: Path, synthetic_dir: Path) -> pd.DataFrame:
     tx_frames: List[pd.DataFrame] = []
     sample_tx = raw_dir / "sample_transactions.csv"
     if sample_tx.exists():
-        tx_frames.append(pd.read_csv(sample_tx))
+        tx_frames.append(
+            normalize_transaction_frame(
+                pd.read_csv(sample_tx),
+                source_name=str(sample_tx),
+                source_path=sample_tx,
+            )
+        )
     for path in sorted(synthetic_dir.glob("transactions_*.csv")):
-        tx_frames.append(pd.read_csv(path))
+        tx_frames.append(
+            normalize_transaction_frame(
+                pd.read_csv(path),
+                source_name=str(path),
+                source_path=path,
+            )
+        )
 
     if not tx_frames:
         # Clean CI checkouts exclude gitignored raw/synthetic CSVs; synthesize deterministic baseline transactions.
@@ -112,14 +246,22 @@ def _load_all_ethiopian_transactions(raw_dir: Path, synthetic_dir: Path) -> pd.D
         tx_records = dataset.get("transactions", [])
         if not tx_records:
             raise FileNotFoundError("No Ethiopian transaction CSVs found in data/raw or data/synthetic/sample_data.")
-        tx_frames.append(pd.DataFrame(tx_records))
+        tx_frames.append(
+            normalize_transaction_frame(
+                pd.DataFrame(tx_records),
+                source_name="SyntheticDataGenerator",
+            )
+        )
 
-    combined = pd.concat(tx_frames, ignore_index=True)
-    combined["transaction_date"] = pd.to_datetime(combined["transaction_date"])
-    combined = combined.drop_duplicates(
-        subset=["facility_code", "medicine_code", "transaction_type", "quantity", "transaction_date"]
-    )
-    return combined.sort_values(["facility_code", "medicine_code", "transaction_date"]).reset_index(drop=True)
+    non_empty_frames = [frame for frame in tx_frames if not frame.empty]
+    if not non_empty_frames:
+        return _empty_transaction_frame()
+
+    combined = pd.concat(non_empty_frames, ignore_index=True)
+    combined = combined.drop_duplicates(subset=TRANSACTION_DEDUP_COLUMNS)
+    return combined.sort_values(
+        ["facility_code", "medicine_code", "transaction_date", "transaction_type", "batch_number", "reference_number"]
+    ).reset_index(drop=True)
 
 
 def _extract_stockout_days(note: object) -> float:
@@ -248,8 +390,27 @@ def build_stockout_features(
                         }
                     )
 
-    interim_df = pd.DataFrame(interim_rows).sort_values("transaction_date").reset_index(drop=True)
-    features_df = pd.DataFrame(feature_rows).sort_values("transaction_date").reset_index(drop=True)
+    if interim_rows:
+        interim_df = pd.DataFrame(interim_rows).sort_values("transaction_date").reset_index(drop=True)
+    else:
+        interim_df = pd.DataFrame(
+            columns=[
+                "transaction_date",
+                "facility_code",
+                "medicine_code",
+                "pre_tx_stock",
+                "post_tx_stock",
+                "dispensed_qty",
+                "lead_time_days",
+                "stockout_days",
+            ]
+        )
+    if feature_rows:
+        features_df = pd.DataFrame(feature_rows).sort_values("transaction_date").reset_index(drop=True)
+    else:
+        features_df = pd.DataFrame(
+            columns=["transaction_date", "facility_code", "medicine_code", *STOCKOUT_FEATURE_COLUMNS, "is_stockout"]
+        )
 
     interim_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.parent.mkdir(parents=True, exist_ok=True)

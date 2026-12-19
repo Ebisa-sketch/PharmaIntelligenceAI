@@ -10,7 +10,7 @@ from app.api.dependencies import (
     get_current_user,
     check_facility_access,
     require_roles,
-    resolve_scoped_facility_id,
+    resolve_scoped_facility_ids,
 )
 from app.models.user import User
 
@@ -27,9 +27,9 @@ def list_batches(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
+    scoped_ids = resolve_scoped_facility_ids(current_user, facility_id, db=db)
     repo = MedicineRepository(db)
-    return repo.get_batches(facility_id=scoped_facility_id, medicine_id=medicine_id, status=status, skip=skip, limit=limit)
+    return repo.get_batches(facility_ids=scoped_ids, medicine_id=medicine_id, status=status, skip=skip, limit=limit)
 
 
 @router.post("/", response_model=BatchResponse, status_code=status.HTTP_201_CREATED)

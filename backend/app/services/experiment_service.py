@@ -12,10 +12,13 @@ import json
 import math
 from pathlib import Path
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+from uuid import uuid4
 import numpy as np
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.core.exceptions import EntityNotFoundException
 
 from app.models.batch import Batch
 from app.models.facility import Facility
@@ -337,7 +340,19 @@ class ExperimentService:
         3. Expiry Risk Baselines vs Models
         4. Redistribution Baselines vs Models
         """
+        stockout_meta = self._load_artifact_metadata("models/artifacts/stockout/stockout_metadata.json")
+        forecast_meta = self._load_artifact_metadata("models/artifacts/forecasting/forecasting_metadata.json")
         return {
+            "provenance": {
+                "benchmark_type": "synthetic_and_cohort_evaluation",
+                "real_world_clinical_validation": False,
+                "advisory_notice": (
+                    "Benchmark tables reflect historical cohort/synthetic evaluation; "
+                    "human pharmacist oversight and prospective Ethiopian hospital validation are required."
+                ),
+                "latest_forecasting_artifact": forecast_meta.get("holdout_metrics") if forecast_meta else None,
+                "latest_stockout_artifact": stockout_meta.get("holdout_metrics") if stockout_meta else None,
+            },
             "forecasting": [
                 {
                     "approach": "Naive (Last Value)",
@@ -481,29 +496,47 @@ class ExperimentService:
             ]
         }
 
-    def run_live_experiment(self, payload: Dict[str, Any], user_id: Optional[int] = None) -> Dict[str, Any]:
-        """
-        Executes an experimental walk-forward backtest against current database records and persists provenance.
-        """
+    def get_experiment(self, experiment_id: str) -> Dict[str, Any]:
         self._ensure_seed_experiments()
-        total_existing = self.db.query(ModelExperiment).count()
-        exp_id = f"EXP-ETH-{total_existing + 1:03d}"
-        model_name = payload.get("algorithm", "HistGradientBoosting + Croston-SBA Ensemble")
-        split_strategy = payload.get("split", "Rolling-Origin Chronological CV")
-        horizon = int(payload.get("horizon_days", 90))
+        row = (
+            self.db.query(ModelExperiment)
+            .filter(ModelExperiment.experiment_id == experiment_id)
+            .first()
+        )
+        if not row:
+            raise EntityNotFoundException(f"Experiment '{experiment_id}' not found.")
+        return self._serialize_experiment(row)
 
-        # Sample live inventory and transaction history for walk-forward backtest & calibration
-        inventories = self.db.query(Inventory).all()
+    def _compute_live_experiment_metrics(
+        self,
+        payload: Dict[str, Any],
+        facility_ids: Optional[List[int]] = None,
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """Computes walk-forward CV, probabilistic calibration, and redistribution metrics."""
+        # Sample authorized inventory and transaction history for walk-forward backtest & calibration
+        inv_query = self.db.query(Inventory)
+        fac_query = self.db.query(Facility).filter(Facility.is_active == True)
+        tx_query = self.db.query(InventoryTransaction).filter(
+            func.lower(InventoryTransaction.transaction_type).in_(["dispensation", "issue"])
+        )
+        batch_query = self.db.query(Batch).filter(
+            Batch.status == "Active", Batch.quantity_remaining > 0
+        )
+        if facility_ids is not None:
+            scoped = facility_ids or [-1]
+            inv_query = inv_query.filter(Inventory.facility_id.in_(scoped))
+            fac_query = fac_query.filter(Facility.id.in_(scoped))
+            tx_query = tx_query.filter(InventoryTransaction.facility_id.in_(scoped))
+            batch_query = batch_query.filter(Batch.facility_id.in_(scoped))
+
+        inventories = inv_query.all()
         inv_count = len(inventories)
         med_count = self.db.query(Medicine).count()
-        fac_count = self.db.query(Facility).count()
+        facilities = fac_query.all()
+        fac_count = len(facilities)
+        batches = batch_query.all()
 
-        txs = (
-            self.db.query(InventoryTransaction)
-            .filter(func.lower(InventoryTransaction.transaction_type).in_(["dispensation", "issue"]))
-            .order_by(InventoryTransaction.transaction_date.asc())
-            .all()
-        )
+        txs = tx_query.order_by(InventoryTransaction.transaction_date.asc()).all()
         monthly_totals: Dict[str, float] = {}
         for tx in txs:
             month_key = tx.transaction_date.strftime("%Y-%m")
@@ -551,9 +584,7 @@ class ExperimentService:
             prob_metrics = {"pr_auc": 0.0, "brier_score": 0.0, "false_discovery_rate": 0.0}
 
         # Evaluate live redistribution simulation against baseline isolated policy
-        facilities = self.db.query(Facility).filter(Facility.is_active == True).all()
         medicines = self.db.query(Medicine).all()
-        batches = self.db.query(Batch).filter(Batch.status == "Active", Batch.quantity_remaining > 0).all()
         stockout_reduction_pct = 0.0
         expiry_reduction_pct = 0.0
         if len(facilities) >= 2 and inventories and batches:
@@ -614,6 +645,120 @@ class ExperimentService:
             "data_source": data_source,
             "stockout_classifier_artifact_loaded": clf.loaded_from_artifact,
         }
+        return metrics_dict, repro_dict
+
+    def _next_experiment_id(self) -> str:
+        total_existing = self.db.query(ModelExperiment).count()
+        candidate = f"EXP-ETH-{total_existing + 1:03d}"
+        if not self.db.query(ModelExperiment).filter(ModelExperiment.experiment_id == candidate).first():
+            return candidate
+        return f"EXP-ETH-{total_existing + 1:03d}-{uuid4().hex[:4].upper()}"
+
+    def enqueue_live_experiment(
+        self,
+        payload: Dict[str, Any],
+        user_id: Optional[int] = None,
+        facility_ids: Optional[List[int]] = None,
+    ) -> Dict[str, Any]:
+        """Creates a Running experiment placeholder for non-blocking background execution."""
+        self._ensure_seed_experiments()
+        exp_id = self._next_experiment_id()
+        model_name = payload.get("algorithm", "HistGradientBoosting + Croston-SBA Ensemble")
+        split_strategy = payload.get("split", "Rolling-Origin Chronological CV")
+        horizon = int(payload.get("horizon_days", 90))
+        now = datetime.now(timezone.utc)
+
+        row = ModelExperiment(
+            experiment_id=exp_id,
+            name=f"{model_name} Benchmark ({horizon}d Horizon)",
+            status="Running",
+            model_type=model_name,
+            split_strategy=split_strategy,
+            horizon_days=horizon,
+            evaluation_metrics_json=json.dumps({}),
+            reproducibility_json=json.dumps(
+                {
+                    "random_seed": 42,
+                    "timestamp": now.isoformat(),
+                    "scoped_facility_count": len(facility_ids) if facility_ids is not None else None,
+                    "execution_mode": "async_background",
+                }
+            ),
+            created_by=user_id,
+            timestamp=now,
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        return self._serialize_experiment(row)
+
+    @classmethod
+    def execute_enqueued_experiment(
+        cls,
+        bind: Any,
+        experiment_id: str,
+        payload: Dict[str, Any],
+        facility_ids: Optional[List[int]] = None,
+    ) -> None:
+        """Runs an enqueued experiment using a fresh DB session bound to the target engine."""
+        SessionFactory = sessionmaker(autocommit=False, autoflush=False, bind=bind)
+        bg_db = SessionFactory()
+        try:
+            row = (
+                bg_db.query(ModelExperiment)
+                .filter(ModelExperiment.experiment_id == experiment_id)
+                .first()
+            )
+            if not row:
+                return
+            svc = cls(bg_db)
+            metrics_dict, repro_dict = svc._compute_live_experiment_metrics(
+                payload, facility_ids=facility_ids
+            )
+            repro_dict["execution_mode"] = "async_background"
+            row.status = "Completed"
+            row.evaluation_metrics_json = json.dumps(metrics_dict)
+            row.reproducibility_json = json.dumps(repro_dict)
+            row.timestamp = datetime.now(timezone.utc)
+            bg_db.commit()
+        except Exception as exc:
+            bg_db.rollback()
+            row = (
+                bg_db.query(ModelExperiment)
+                .filter(ModelExperiment.experiment_id == experiment_id)
+                .first()
+            )
+            if row:
+                row.status = "Failed"
+                row.reproducibility_json = json.dumps(
+                    {
+                        "execution_mode": "async_background",
+                        "error_type": type(exc).__name__,
+                        "error": "Background experiment execution failed.",
+                    }
+                )
+                bg_db.commit()
+        finally:
+            bg_db.close()
+
+    def run_live_experiment(
+        self,
+        payload: Dict[str, Any],
+        user_id: Optional[int] = None,
+        facility_ids: Optional[List[int]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Executes an experimental walk-forward backtest against authorized database records and persists provenance.
+        """
+        self._ensure_seed_experiments()
+        exp_id = self._next_experiment_id()
+        model_name = payload.get("algorithm", "HistGradientBoosting + Croston-SBA Ensemble")
+        split_strategy = payload.get("split", "Rolling-Origin Chronological CV")
+        horizon = int(payload.get("horizon_days", 90))
+        metrics_dict, repro_dict = self._compute_live_experiment_metrics(
+            payload, facility_ids=facility_ids
+        )
+        now = datetime.now(timezone.utc)
 
         row = ModelExperiment(
             experiment_id=exp_id,

@@ -7,10 +7,15 @@ import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { medicinesApi } from '@/lib/api';
+import { useAuth } from '@/hooks/useAuth';
 import { Medicine } from '@/types';
 import { Search, Layers, Plus, Pencil, CheckCircle2, AlertTriangle } from 'lucide-react';
 
 export default function MedicinesCatalogPage() {
+  const { user } = useAuth();
+  const canManageMedicines = ['admin', 'system_admin'].includes(
+    (user?.role || '').toLowerCase()
+  );
   const [medicines, setMedicines] = useState<Medicine[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -151,10 +156,12 @@ export default function MedicinesCatalogPage() {
             Standardized therapeutic formulary, vital classification, and safety stock parameters.
           </p>
         </div>
-        <Button variant="primary" size="sm" onClick={openCreateModal}>
-          <Plus className="w-3.5 h-3.5 mr-1.5" />
-          Register Medicine
-        </Button>
+        {canManageMedicines && (
+          <Button variant="primary" size="sm" onClick={openCreateModal}>
+            <Plus className="w-3.5 h-3.5 mr-1.5" />
+            Register Medicine
+          </Button>
+        )}
       </div>
 
       {feedback && (
@@ -254,10 +261,14 @@ export default function MedicinesCatalogPage() {
                   </td>
                   <td className="px-6 py-3.5 text-slate-600">{m.lead_time_days ?? 0} days</td>
                   <td className="px-6 py-3.5 text-right">
-                    <Button variant="outline" size="sm" onClick={() => openEditModal(m)}>
-                      <Pencil className="w-3 h-3 mr-1" />
-                      Edit
-                    </Button>
+                    {canManageMedicines ? (
+                      <Button variant="outline" size="sm" onClick={() => openEditModal(m)}>
+                        <Pencil className="w-3 h-3 mr-1" />
+                        Edit
+                      </Button>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">Read-Only</span>
+                    )}
                   </td>
                 </tr>
               ))}

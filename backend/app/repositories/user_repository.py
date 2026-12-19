@@ -7,6 +7,18 @@ from app.schemas.user import UserCreate, UserUpdate
 from app.core.security import get_password_hash
 
 
+ROLE_ALIASES = {
+    "pharmacist": "pharmacy_manager",
+    "inventory_manager": "pharmacy_manager",
+    "facility_pharmacy_manager": "pharmacy_manager",
+    "clinical_director": "regional_manager",
+    "regional_supply_chain_manager": "regional_manager",
+    "data_officer": "data_analyst",
+    "researcher": "data_analyst",
+    "system_admin": "admin",
+}
+
+
 class UserRepository:
     def __init__(self, db: Session):
         self.db = db
@@ -31,8 +43,7 @@ class UserRepository:
         resolved_role_id = user_in.role_id
         if not resolved_role_id and user_in.role:
             role_name_clean = user_in.role.lower().strip()
-            if role_name_clean == "pharmacist":
-                role_name_clean = "pharmacy_manager"
+            role_name_clean = ROLE_ALIASES.get(role_name_clean, role_name_clean)
             role_obj = self.get_role_by_name(role_name_clean)
             if not role_obj:
                 raise ValueError(f"Unknown RBAC role '{user_in.role}'.")

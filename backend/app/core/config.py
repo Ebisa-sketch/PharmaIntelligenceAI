@@ -1,6 +1,7 @@
-from typing import List, Union
-from pydantic import AnyHttpUrl, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+import json
+from typing import Annotated, List, Union
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -32,7 +33,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql://postgres:postgres@localhost:5432/pharmaintelligence_db"
 
     # CORS
-    BACKEND_CORS_ORIGINS: List[str] = [
+    BACKEND_CORS_ORIGINS: Annotated[List[str], NoDecode] = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://localhost:8000",
@@ -42,15 +43,46 @@ class Settings(BaseSettings):
     @field_validator("BACKEND_CORS_ORIGINS", mode="before")
     @classmethod
     def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
-        if isinstance(v, str) and not v.startswith("["):
-            return [i.strip() for i in v.split(",") if i.strip()]
-        elif isinstance(v, (list, str)):
+        if isinstance(v, list):
             return v
+        if isinstance(v, str):
+            stripped = v.strip()
+            if not stripped:
+                return []
+            if stripped.startswith("["):
+                return json.loads(stripped)
+            return [i.strip() for i in stripped.split(",") if i.strip()]
         raise ValueError(v)
 
-    # Redis
+    # Redis & Rate Limiting
     REDIS_HOST: str = "localhost"
     REDIS_PORT: int = 6379
+    REDIS_URL: str = ""
+    RATE_LIMIT_ENABLED: bool = True
+    AUTH_RATE_LIMIT_MAX_ATTEMPTS: int = 10
+    AUTH_RATE_LIMIT_WINDOW_SECONDS: int = 300
+    ACCOUNT_LOCKOUT_MAX_ATTEMPTS: int = 5
+    ACCOUNT_LOCKOUT_WINDOW_SECONDS: int = 900
+    API_RATE_LIMIT_PER_MINUTE: int = 120
+    TRUSTED_PROXIES: Annotated[List[str], NoDecode] = [
+        "127.0.0.1/32",
+        "::1/128",
+        "172.16.0.0/12",
+    ]
+
+    @field_validator("TRUSTED_PROXIES", mode="before")
+    @classmethod
+    def assemble_trusted_proxies(cls, v: Union[str, List[str]]) -> List[str]:
+        if isinstance(v, list):
+            return v
+        if isinstance(v, str):
+            stripped = v.strip()
+            if not stripped:
+                return []
+            if stripped.startswith("["):
+                return json.loads(stripped)
+            return [i.strip() for i in stripped.split(",") if i.strip()]
+        raise ValueError(v)
 
     # SMTP & Outbound Notifications
     SMTP_HOST: str = ""
@@ -98,6 +130,8 @@ class Settings(BaseSettings):
             raise RuntimeError("Production startup blocked: DEBUG must be False when ENVIRONMENT=production.")
         if "*" in self.BACKEND_CORS_ORIGINS:
             raise RuntimeError("Production startup blocked: wildcard '*' is forbidden in BACKEND_CORS_ORIGINS.")
+        if any(origin.startswith("http://") and "localhost" not in origin and "127.0.0.1" not in origin for origin in self.BACKEND_CORS_ORIGINS):
+            raise RuntimeError("Production startup blocked: non-local BACKEND_CORS_ORIGINS must use https://.")
 
 
 settings = Settings()

@@ -7,10 +7,20 @@ import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { batchesApi, facilitiesApi, medicinesApi } from '@/lib/api';
+import { useAuth } from '@/hooks/useAuth';
 import { BatchItem, Facility, Medicine } from '@/types';
 import { Search, Plus, Pencil, CheckCircle2, AlertTriangle } from 'lucide-react';
 
 export default function BatchesPage() {
+  const { user } = useAuth();
+  const canMutateBatches = [
+    'admin',
+    'system_admin',
+    'pharmacy_manager',
+    'facility_pharmacy_manager',
+    'pharmacist',
+    'inventory_manager',
+  ].includes((user?.role || '').toLowerCase());
   const [batches, setBatches] = useState<BatchItem[]>([]);
   const [facilities, setFacilities] = useState<Facility[]>([]);
   const [medicines, setMedicines] = useState<Medicine[]>([]);
@@ -156,10 +166,12 @@ export default function BatchesPage() {
             Traceability of lot numbers, manufacturing and expiration dates under FEFO (First-Expired, First-Out).
           </p>
         </div>
-        <Button variant="primary" size="sm" onClick={openCreateModal}>
-          <Plus className="w-3.5 h-3.5 mr-1.5" />
-          Log Batch Lot
-        </Button>
+        {canMutateBatches && (
+          <Button variant="primary" size="sm" onClick={openCreateModal}>
+            <Plus className="w-3.5 h-3.5 mr-1.5" />
+            Log Batch Lot
+          </Button>
+        )}
       </div>
 
       {feedback && (
@@ -267,10 +279,14 @@ export default function BatchesPage() {
                     </div>
                   </td>
                   <td className="px-6 py-3.5 text-right">
-                    <Button variant="outline" size="sm" onClick={() => openEditModal(b)}>
-                      <Pencil className="w-3 h-3 mr-1" />
-                      Update
-                    </Button>
+                    {canMutateBatches ? (
+                      <Button variant="outline" size="sm" onClick={() => openEditModal(b)}>
+                        <Pencil className="w-3 h-3 mr-1" />
+                        Update
+                      </Button>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">Read-Only</span>
+                    )}
                   </td>
                 </tr>
               ))}

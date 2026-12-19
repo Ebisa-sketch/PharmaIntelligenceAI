@@ -13,6 +13,8 @@ Reference: docs/06-ai-documentation/stockout-risk-methodology.md
 """
 
 from datetime import date, timedelta
+import json
+import math
 from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional
@@ -53,6 +55,7 @@ class StockoutRiskClassifier:
         )
         self._is_trained = False
         self.loaded_from_artifact = False
+        self.artifact_metadata: Dict[str, Any] = {}
         self._background_X = np.array([
             [0.2, -0.8, 5.0, 1.8, 0.6, 0.4],
             [0.4, -0.5, 10.0, 1.5, 0.4, 0.3],
@@ -77,6 +80,12 @@ class StockoutRiskClassifier:
                 self.model = loaded
                 self._is_trained = True
                 self.loaded_from_artifact = True
+                meta_path = self.artifact_path.parent / "stockout_metadata.json"
+                if meta_path.exists():
+                    try:
+                        self.artifact_metadata = json.loads(meta_path.read_text(encoding="utf-8"))
+                    except Exception:
+                        self.artifact_metadata = {}
                 return True
         except Exception:
             return False
@@ -102,6 +111,16 @@ class StockoutRiskClassifier:
         self.model.fit(X_train, y_train)
         self._is_trained = True
 
+    @staticmethod
+    def _clean_float(value: Optional[float], default: float = 0.0, minimum: float = 0.0) -> float:
+        try:
+            numeric = float(value) if value is not None else default
+        except (TypeError, ValueError):
+            numeric = default
+        if not math.isfinite(numeric):
+            numeric = default
+        return max(minimum, numeric)
+
     def extract_features(
         self,
         usable_stock: float,
@@ -112,22 +131,23 @@ class StockoutRiskClassifier:
         demand_cv: Optional[float] = None,
         historical_stockouts: int = 0,
     ) -> np.ndarray:
-        """Extracts normalized feature vector for classification."""
-        daily_rate = max(0.01, daily_consumption)
-        lead_time = max(1.0, lead_time_days)
-        ss = max(1.0, safety_stock)
+        """Extracts sanitized, normalized feature vector for classification."""
+        safe_stock = self._clean_float(usable_stock, default=0.0, minimum=0.0)
+        daily_rate = self._clean_float(daily_consumption, default=0.01, minimum=0.01)
+        lead_time = self._clean_float(lead_time_days, default=14.0, minimum=1.0)
+        ss = self._clean_float(safety_stock, default=1.0, minimum=1.0)
 
         # Days of Stock Remaining (DSR)
-        dsr = usable_stock / daily_rate
+        dsr = safe_stock / daily_rate
         dsr_lead_ratio = dsr / lead_time
-        safety_buffer_ratio = (usable_stock - ss) / ss
+        safety_buffer_ratio = (safe_stock - ss) / ss
 
         mean_monthly = daily_rate * 30.0
-        p90 = p90_demand if p90_demand is not None else (mean_monthly * 1.3)
+        p90 = self._clean_float(p90_demand, default=mean_monthly * 1.3, minimum=0.0)
         p90_mean_ratio = p90 / max(1.0, mean_monthly)
 
-        cv = demand_cv if demand_cv is not None else 0.25
-        hist_stockout_rate = min(1.0, historical_stockouts / 12.0)
+        cv = self._clean_float(demand_cv, default=0.25, minimum=0.0)
+        hist_stockout_rate = min(1.0, max(0, int(historical_stockouts)) / 12.0)
 
         return np.array([
             dsr_lead_ratio,
@@ -155,18 +175,23 @@ class StockoutRiskClassifier:
         """
         Predicts stockout probability and operational risk level.
         """
+        safe_stock = self._clean_float(usable_stock, default=0.0, minimum=0.0)
+        daily_rate = self._clean_float(daily_consumption, default=0.01, minimum=0.01)
+        lead_time = self._clean_float(lead_time_days, default=14.0, minimum=1.0)
+        ss = self._clean_float(safety_stock, default=1.0, minimum=1.0)
+        safe_p90 = self._clean_float(p90_demand, default=0.0, minimum=0.0) if p90_demand is not None else None
+
         features = self.extract_features(
-            usable_stock=usable_stock,
-            daily_consumption=daily_consumption,
-            lead_time_days=lead_time_days,
-            safety_stock=safety_stock,
-            p90_demand=p90_demand,
+            usable_stock=safe_stock,
+            daily_consumption=daily_rate,
+            lead_time_days=lead_time,
+            safety_stock=ss,
+            p90_demand=safe_p90,
             demand_cv=demand_cv,
             historical_stockouts=historical_stockouts,
         )
 
-        daily_rate = max(0.01, daily_consumption)
-        days_remaining = max(0.0, usable_stock / daily_rate)
+        days_remaining = max(0.0, safe_stock / daily_rate)
 
         # Predict ML probability & model feature attributions
         probs = self.model.predict_proba([features])[0]
@@ -175,19 +200,19 @@ class StockoutRiskClassifier:
         model_attributions = explanation_result.get("attributions", [])
 
         # Heuristic calibration based on deterministic DSR
-        if usable_stock <= 0:
+        if safe_stock <= 0:
             calibrated_prob = 1.0
             risk_level = "Critical"
             action = "Stockout active. Issue immediate emergency order or inter-facility transfer."
-        elif days_remaining < (lead_time_days * 0.5) or ml_prob >= 0.70:
+        elif days_remaining < (lead_time * 0.5) or ml_prob >= 0.70:
             calibrated_prob = max(0.75, ml_prob)
             risk_level = "Critical"
             action = "High stockout danger. Expedite procurement and prepare lateral transfer requisition."
-        elif days_remaining < lead_time_days or ml_prob >= 0.40:
+        elif days_remaining < lead_time or ml_prob >= 0.40:
             calibrated_prob = max(0.45, ml_prob)
             risk_level = "High"
             action = "Reorder point reached. Initiate standard replenishment requisition."
-        elif days_remaining < (lead_time_days * 1.5):
+        elif days_remaining < (lead_time * 1.5):
             calibrated_prob = max(0.20, ml_prob)
             risk_level = "Medium"
             action = "Inventory adequate but within safety buffer. Monitor weekly consumption."
@@ -203,13 +228,13 @@ class StockoutRiskClassifier:
 
         # Identify key drivers
         key_drivers = []
-        if usable_stock <= 0:
+        if safe_stock <= 0:
             key_drivers.append("Physical stock exhausted (0 units on hand)")
-        if days_remaining < lead_time_days:
-            key_drivers.append(f"Stock coverage ({round(days_remaining, 1)}d) is below supplier lead time ({int(lead_time_days)}d)")
-        if usable_stock < safety_stock:
+        if days_remaining < lead_time:
+            key_drivers.append(f"Stock coverage ({round(days_remaining, 1)}d) is below supplier lead time ({int(lead_time)}d)")
+        if safe_stock < ss:
             key_drivers.append("Usable inventory has breached the minimum safety stock threshold")
-        if (p90_demand or 0) > (daily_consumption * 35):
+        if (safe_p90 or 0.0) > (daily_rate * 35.0):
             key_drivers.append("Elevated demand volatility (P90 spike risk)")
         if not key_drivers:
             key_drivers.append("Stable consumption within acceptable safety stock margins")
@@ -219,8 +244,8 @@ class StockoutRiskClassifier:
             "facility_name": facility_name,
             "medicine_id": medicine_id,
             "medicine_name": medicine_name,
-            "current_stock": round(usable_stock, 2),
-            "projected_daily_consumption": round(daily_consumption, 2),
+            "current_stock": round(safe_stock, 2),
+            "projected_daily_consumption": round(daily_rate, 2),
             "days_until_stockout": round(days_remaining, 1),
             "stockout_risk_score": round(calibrated_prob, 2),
             "risk_level": risk_level,
@@ -228,5 +253,16 @@ class StockoutRiskClassifier:
             "key_drivers": key_drivers,
             "feature_attributions": model_attributions,
             "recommended_action": action,
+            "model_provenance": {
+                "model_source": "dataset_artifact" if self.loaded_from_artifact else "synthetic_bootstrap",
+                "dataset_source": self.artifact_metadata.get(
+                    "dataset_source", "Synthetic operational calibration scenarios"
+                ),
+                "trained_at_utc": self.artifact_metadata.get("trained_at_utc"),
+                "advisory_notice": (
+                    "Advisory decision-support estimate trained on synthetic/benchmark data; "
+                    "human pharmacist verification required before operational action."
+                ),
+            },
         }
 

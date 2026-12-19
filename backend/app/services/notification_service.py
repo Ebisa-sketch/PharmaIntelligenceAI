@@ -29,8 +29,11 @@ class NotificationService:
         self,
         facility_id: Optional[int] = None,
         limit: int = 50,
+        facility_ids: Optional[List[int]] = None,
     ) -> List[Dict[str, Any]]:
         notifications: List[Dict[str, Any]] = []
+        if facility_id is None and facility_ids is not None and not facility_ids:
+            return []
 
         now_date = datetime.now(timezone.utc).date()
         config = self.db.query(SystemConfiguration).order_by(SystemConfiguration.id.asc()).first()
@@ -50,6 +53,8 @@ class NotificationService:
         )
         if facility_id:
             inv_query = inv_query.filter(Inventory.facility_id == facility_id)
+        elif facility_ids is not None:
+            inv_query = inv_query.filter(Inventory.facility_id.in_(facility_ids))
 
         for inv, med, fac in inv_query.limit(10).all():
             mos = inv.months_of_stock or 0.0
@@ -83,6 +88,8 @@ class NotificationService:
         )
         if facility_id:
             batch_query = batch_query.filter(Batch.facility_id == facility_id)
+        elif facility_ids is not None:
+            batch_query = batch_query.filter(Batch.facility_id.in_(facility_ids))
 
         for batch, med, fac in batch_query.order_by(Batch.expiry_date.asc()).limit(20).all():
             days = (batch.expiry_date - now_date).days if batch.expiry_date else 999
@@ -120,6 +127,11 @@ class NotificationService:
                 (RedistributionRecommendation.source_facility_id == facility_id)
                 | (RedistributionRecommendation.target_facility_id == facility_id)
             )
+        elif facility_ids is not None:
+            rec_query = rec_query.filter(
+                RedistributionRecommendation.source_facility_id.in_(facility_ids)
+                & RedistributionRecommendation.target_facility_id.in_(facility_ids)
+            )
 
         for rec, med, source_fac in rec_query.order_by(RedistributionRecommendation.created_at.desc()).limit(10).all():
             dest_fac = self.db.get(Facility, rec.target_facility_id)
@@ -147,6 +159,8 @@ class NotificationService:
         )
         if facility_id:
             dq_query = dq_query.filter(DataQualityIssue.facility_id == facility_id)
+        elif facility_ids is not None:
+            dq_query = dq_query.filter(DataQualityIssue.facility_id.in_(facility_ids))
 
         for issue, fac in dq_query.order_by(DataQualityIssue.created_at.desc()).limit(5).all():
             notifications.append({

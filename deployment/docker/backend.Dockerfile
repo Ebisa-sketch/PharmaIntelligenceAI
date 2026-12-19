@@ -9,8 +9,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
 COPY backend/requirements.txt .
-RUN pip install --user --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir -r requirements.txt
 
 # Final runtime image
 FROM python:3.11-slim AS runner
@@ -19,13 +23,14 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq5 \
+    libgomp1 \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
 # Create non-root user
-RUN addgroup --system appgroup && adduser --system --group appuser
+RUN addgroup --system appgroup && adduser --system --home /home/appuser --group appuser
 
-COPY --from=builder --chown=appuser:appgroup /root/.local /home/appuser/.local
+COPY --from=builder /opt/venv /opt/venv
 COPY --chown=appuser:appgroup backend /app/backend
 COPY --chown=appuser:appgroup ml /app/ml
 COPY --chown=appuser:appgroup data /app/data
@@ -35,7 +40,8 @@ COPY --chown=appuser:appgroup deployment/docker/backend-entrypoint.sh /app/backe
 
 RUN sed -i 's/\r$//' /app/backend-entrypoint.sh && chmod +x /app/backend-entrypoint.sh
 
-ENV PATH=/home/appuser/.local/bin:$PATH \
+ENV VIRTUAL_ENV=/opt/venv \
+    PATH=/opt/venv/bin:$PATH \
     PYTHONPATH=/app:/app/backend \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -47,8 +53,8 @@ USER appuser
 
 # Train baseline ML artifacts inside the image so production runs dataset-backed models
 RUN cd /app \
-    && python /app/scripts/ml/prepare_training_data.py \
-    && python /app/scripts/ml/train_models.py --module all
+    && /opt/venv/bin/python /app/scripts/ml/prepare_training_data.py \
+    && /opt/venv/bin/python /app/scripts/ml/train_models.py --module all
 
 EXPOSE 8000
 

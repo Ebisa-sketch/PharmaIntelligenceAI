@@ -2,10 +2,11 @@ import base64
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 import hashlib
+import ipaddress
 import re
 import threading
 import time
-from typing import Any, Deque, Dict, Optional, Union
+from typing import Any, Deque, Dict, Optional, Sequence, Union
 import uuid
 import bcrypt
 from jose import JWTError, jwt
@@ -175,22 +176,124 @@ def is_user_session_invalidated(
     return float(issued_at) < cutoff
 
 
-class AuthRateLimiter:
-    """Thread-safe sliding-window rate limiter protecting authentication endpoints."""
+def _parse_trusted_networks(proxies: Sequence[str]) -> list:
+    nets = []
+    for item in proxies:
+        try:
+            nets.append(ipaddress.ip_network(item.strip(), strict=False))
+        except ValueError:
+            continue
+    return nets
 
-    def __init__(self, max_attempts: int = 15, window_seconds: int = 300):
+
+def is_trusted_proxy_ip(ip_str: Optional[str]) -> bool:
+    if not ip_str:
+        return False
+    cleaned = ip_str.strip()
+    if settings.ENVIRONMENT.lower() == "testing" and cleaned == "testclient":
+        return True
+    try:
+        ip_obj = ipaddress.ip_address(cleaned)
+    except ValueError:
+        return False
+    return any(ip_obj in net for net in _parse_trusted_networks(settings.TRUSTED_PROXIES))
+
+
+def extract_client_ip(request: Optional[Any]) -> Optional[str]:
+    """
+    Safely extract client IP by trusting X-Forwarded-For only when the immediate TCP peer
+    is in TRUSTED_PROXIES, walking right-to-left past trusted proxy hops.
+    """
+    if request is None:
+        return None
+    peer_host = request.client.host if getattr(request, "client", None) else None
+    headers = getattr(request, "headers", None)
+    forwarded = headers.get("x-forwarded-for") if headers else None
+
+    if forwarded and is_trusted_proxy_ip(peer_host):
+        hops = [h.strip() for h in forwarded.split(",") if h.strip()]
+        for hop in reversed(hops):
+            try:
+                ip_obj = ipaddress.ip_address(hop)
+            except ValueError:
+                return peer_host
+            if not is_trusted_proxy_ip(str(ip_obj)):
+                return str(ip_obj)
+    return peer_host
+
+
+class AuthRateLimiter:
+    """Thread-safe sliding-window rate limiter with optional Redis backend for multi-worker setups."""
+
+    def __init__(
+        self,
+        max_attempts: int = 15,
+        window_seconds: int = 300,
+        prefix: str = "rl",
+        enforce_in_testing: bool = False,
+    ):
         self.max_attempts = max_attempts
         self.window_seconds = window_seconds
+        self.prefix = prefix
+        self.enforce_in_testing = enforce_in_testing
+        self._redis_client: Optional[Any] = None
+        self._redis_checked = False
+
+    def _get_redis(self) -> Optional[Any]:
+        if settings.ENVIRONMENT.lower() == "testing":
+            return None
+        if self._redis_checked:
+            return self._redis_client
+        self._redis_checked = True
+        redis_url = settings.REDIS_URL.strip() if settings.REDIS_URL else ""
+        if not redis_url and settings.REDIS_HOST:
+            redis_url = f"redis://{settings.REDIS_HOST}:{settings.REDIS_PORT}/0"
+        if not redis_url:
+            return None
+        try:
+            import redis
+
+            client = redis.Redis.from_url(
+                redis_url,
+                socket_connect_timeout=0.5,
+                socket_timeout=0.5,
+                decode_responses=True,
+            )
+            client.ping()
+            self._redis_client = client
+        except Exception:
+            self._redis_client = None
+        return self._redis_client
 
     def is_allowed(self, key: str, max_attempts: Optional[int] = None) -> tuple[bool, int]:
         """Checks current attempt count without mutating state; returns (allowed, retry_after_sec)."""
-        if settings.ENVIRONMENT.lower() == "testing" and max_attempts is None:
+        if not settings.RATE_LIMIT_ENABLED:
+            return True, 0
+        if (
+            settings.ENVIRONMENT.lower() == "testing"
+            and max_attempts is None
+            and not self.enforce_in_testing
+        ):
             return True, 0
         limit = max_attempts or self.max_attempts
+        scoped_key = f"{self.prefix}:{key}"
+        redis_client = self._get_redis()
+        if redis_client is not None:
+            try:
+                rkey = f"pharma:{scoped_key}"
+                count_raw = redis_client.get(rkey)
+                count = int(count_raw) if count_raw is not None else 0
+                if count >= limit:
+                    ttl = int(redis_client.ttl(rkey) or self.window_seconds)
+                    return False, max(1, ttl)
+                return True, 0
+            except Exception:
+                pass
+
         now = time.time()
         cutoff = now - self.window_seconds
         with _RATE_LOCK:
-            q = _ATTEMPT_WINDOWS[key]
+            q = _ATTEMPT_WINDOWS[scoped_key]
             while q and q[0] <= cutoff:
                 q.popleft()
             if len(q) >= limit:
@@ -199,21 +302,55 @@ class AuthRateLimiter:
             return True, 0
 
     def record_failure(self, key: str) -> None:
+        scoped_key = f"{self.prefix}:{key}"
+        redis_client = self._get_redis()
+        if redis_client is not None:
+            try:
+                rkey = f"pharma:{scoped_key}"
+                pipe = redis_client.pipeline()
+                pipe.incr(rkey)
+                pipe.expire(rkey, self.window_seconds, nx=True)
+                pipe.execute()
+                return
+            except Exception:
+                pass
+
         now = time.time()
         cutoff = now - self.window_seconds
         with _RATE_LOCK:
-            q = _ATTEMPT_WINDOWS[key]
+            q = _ATTEMPT_WINDOWS[scoped_key]
             while q and q[0] <= cutoff:
                 q.popleft()
             q.append(now)
 
     def reset(self, key: str) -> None:
+        scoped_key = f"{self.prefix}:{key}"
+        redis_client = self._get_redis()
+        if redis_client is not None:
+            try:
+                redis_client.delete(f"pharma:{scoped_key}")
+            except Exception:
+                pass
         with _RATE_LOCK:
-            _ATTEMPT_WINDOWS.pop(key, None)
+            _ATTEMPT_WINDOWS.pop(scoped_key, None)
 
 
-auth_rate_limiter = AuthRateLimiter()
-api_rate_limiter = AuthRateLimiter(max_attempts=120, window_seconds=60)
+auth_rate_limiter = AuthRateLimiter(
+    max_attempts=settings.AUTH_RATE_LIMIT_MAX_ATTEMPTS,
+    window_seconds=settings.AUTH_RATE_LIMIT_WINDOW_SECONDS,
+    prefix="auth",
+)
+account_lockout_limiter = AuthRateLimiter(
+    max_attempts=settings.ACCOUNT_LOCKOUT_MAX_ATTEMPTS,
+    window_seconds=settings.ACCOUNT_LOCKOUT_WINDOW_SECONDS,
+    prefix="lockout",
+    enforce_in_testing=True,
+)
+api_rate_limiter = AuthRateLimiter(
+    max_attempts=settings.API_RATE_LIMIT_PER_MINUTE,
+    window_seconds=60,
+    prefix="api",
+)
 
 
 def validate_password_strength(password: str) -> Optional[str]:

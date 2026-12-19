@@ -27,10 +27,15 @@ class InventoryRepository:
         stock_status: Optional[str] = None,
         skip: int = 0,
         limit: int = 100,
+        facility_ids: Optional[List[int]] = None,
     ) -> List[Inventory]:
         stmt = select(Inventory)
         if facility_id:
             stmt = stmt.where(Inventory.facility_id == facility_id)
+        elif facility_ids is not None:
+            if not facility_ids:
+                return []
+            stmt = stmt.where(Inventory.facility_id.in_(facility_ids))
         if stock_status:
             stmt = stmt.where(Inventory.stock_status == stock_status)
         stmt = stmt.offset(skip).limit(limit)
@@ -49,6 +54,8 @@ class InventoryRepository:
         )
         if facility_id:
             q_stmt = q_stmt.where(Batch.facility_id == facility_id)
+        elif facility_ids is not None:
+            q_stmt = q_stmt.where(Batch.facility_id.in_(facility_ids))
         quarantine_map = {
             (int(fac_id), int(med_id)): float(total)
             for fac_id, med_id, total in self.db.execute(q_stmt).all()
@@ -111,10 +118,15 @@ class InventoryRepository:
         medicine_id: Optional[int] = None,
         skip: int = 0,
         limit: int = 100,
+        facility_ids: Optional[List[int]] = None,
     ) -> List[InventoryTransaction]:
         stmt = select(InventoryTransaction)
         if facility_id:
             stmt = stmt.where(InventoryTransaction.facility_id == facility_id)
+        elif facility_ids is not None:
+            if not facility_ids:
+                return []
+            stmt = stmt.where(InventoryTransaction.facility_id.in_(facility_ids))
         if medicine_id:
             stmt = stmt.where(InventoryTransaction.medicine_id == medicine_id)
         stmt = stmt.order_by(InventoryTransaction.transaction_date.desc()).offset(skip).limit(limit)

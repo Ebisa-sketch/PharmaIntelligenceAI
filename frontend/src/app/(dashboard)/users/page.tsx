@@ -40,7 +40,7 @@ export default function UsersPage() {
   const [newFullName, setNewFullName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [newRole, setNewRole] = useState('pharmacist');
+  const [newRole, setNewRole] = useState('pharmacy_manager');
   const [newFacilityId, setNewFacilityId] = useState<number>(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
@@ -62,6 +62,9 @@ export default function UsersPage() {
         }));
         setUsers(hydratedUsers);
         setFacilities(facsData);
+        if (facsData.length > 0) {
+          setNewFacilityId(facsData[0].id);
+        }
       } catch (err) {
         console.error('Failed to load users:', err);
       } finally {
@@ -151,14 +154,16 @@ export default function UsersPage() {
       case 'pharmacist':
         return <Badge variant="info">Hospital Pharmacist</Badge>;
       case 'regional_manager':
-        return <Badge variant="info">Regional Manager</Badge>;
+      case 'regional_supply_chain_manager':
+      case 'clinical_director':
+        return <Badge variant="purple">Regional Manager</Badge>;
+      case 'auditor':
+        return <Badge variant="warning">Auditor</Badge>;
       case 'inventory_manager':
         return <Badge variant="warning">Inventory Manager</Badge>;
-      case 'clinical_director':
-        return <Badge variant="purple">Clinical Director</Badge>;
       case 'data_officer':
       case 'data_analyst':
-        return <Badge variant="default">Data Officer</Badge>;
+        return <Badge variant="default">Data Analyst</Badge>;
       default:
         return <Badge variant="default">{role || 'User'}</Badge>;
     }
@@ -263,10 +268,10 @@ export default function UsersPage() {
           >
             <option value="All">All User Roles</option>
             <option value="admin">System Administrator</option>
-            <option value="pharmacist">Hospital Pharmacist</option>
-            <option value="inventory_manager">Inventory Manager</option>
-            <option value="clinical_director">Clinical Director</option>
-            <option value="data_officer">Data Quality Officer</option>
+            <option value="pharmacy_manager">Pharmacy Manager / Pharmacist</option>
+            <option value="regional_manager">Regional Supply Chain Manager</option>
+            <option value="data_analyst">Data Analyst / Quality Officer</option>
+            <option value="auditor">Auditor (Compliance)</option>
           </select>
         </div>
 
@@ -427,11 +432,11 @@ export default function UsersPage() {
                   onChange={(e) => setNewRole(e.target.value)}
                   className="w-full px-3 py-1.5 border border-slate-300 rounded-lg bg-slate-50 focus:bg-white text-slate-800"
                 >
-                  <option value="pharmacist">Hospital Pharmacist (Dispensing &amp; FEFO)</option>
-                  <option value="inventory_manager">Inventory Manager (Bin-cards &amp; Receipts)</option>
-                  <option value="clinical_director">Clinical Director (Approvals &amp; Transfers)</option>
-                  <option value="data_officer">Data Quality Officer (Cleansing &amp; Ingestion)</option>
-                  <option value="admin">System Administrator (Full Tenant Privileges)</option>
+                  <option value="pharmacy_manager">Pharmacy Manager / Pharmacist (Inventory &amp; FEFO)</option>
+                  <option value="regional_manager">Regional Supply Chain Manager (Regional Oversight)</option>
+                  <option value="data_analyst">Data Analyst / Quality Officer (DQI &amp; AI Lab)</option>
+                  <option value="auditor">Auditor (Read-Only Compliance &amp; Logs)</option>
+                  <option value="admin">System Administrator (Full National Privileges)</option>
                 </select>
               </div>
 

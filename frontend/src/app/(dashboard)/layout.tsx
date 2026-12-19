@@ -42,72 +42,146 @@ interface NavItem {
   roles?: string[];
 }
 
+const ROLE_NORMALIZATION_MAP: Record<string, string> = {
+  system_admin: 'admin',
+  facility_pharmacy_manager: 'pharmacy_manager',
+  pharmacist: 'pharmacy_manager',
+  inventory_manager: 'pharmacy_manager',
+  regional_supply_chain_manager: 'regional_manager',
+  clinical_director: 'regional_manager',
+  data_officer: 'data_analyst',
+  researcher: 'data_analyst',
+};
+
+function normalizeRoleName(rawRole?: string | null): string {
+  const cleaned = (rawRole || '').trim().toLowerCase();
+  return ROLE_NORMALIZATION_MAP[cleaned] || cleaned;
+}
+
+const ALL_AUTHENTICATED_ROLES = [
+  'admin',
+  'pharmacy_manager',
+  'regional_manager',
+  'data_analyst',
+  'auditor',
+];
+
 const navSections: { title: string; items: NavItem[] }[] = [
   {
     title: 'Operations & Stock',
     items: [
-      { name: 'Executive Overview', href: '/dashboard', icon: LayoutDashboard },
-      { name: 'Medicine Inventory', href: '/inventory', icon: Package },
-      { name: 'NEML Medicines', href: '/inventory/medicines', icon: Layers },
-      { name: 'Batch Lot Tracking', href: '/inventory/batches', icon: CalendarClock },
-      { name: 'Bin-Card Transactions', href: '/inventory/transactions', icon: History },
-      { name: 'Data & Ledger Import', href: '/inventory/import', icon: UploadCloud },
+      {
+        name: 'Executive Overview',
+        href: '/dashboard',
+        icon: LayoutDashboard,
+        roles: ALL_AUTHENTICATED_ROLES,
+      },
+      {
+        name: 'Medicine Inventory',
+        href: '/inventory',
+        icon: Package,
+        roles: ALL_AUTHENTICATED_ROLES,
+      },
+      {
+        name: 'NEML Medicines',
+        href: '/inventory/medicines',
+        icon: Layers,
+        roles: ['admin', 'pharmacy_manager', 'regional_manager', 'data_analyst'],
+      },
+      {
+        name: 'Batch Lot Tracking',
+        href: '/inventory/batches',
+        icon: CalendarClock,
+        roles: ALL_AUTHENTICATED_ROLES,
+      },
+      {
+        name: 'Bin-Card Transactions',
+        href: '/inventory/transactions',
+        icon: History,
+        roles: ['admin', 'pharmacy_manager', 'regional_manager', 'auditor'],
+      },
+      {
+        name: 'Data & Ledger Import',
+        href: '/inventory/import',
+        icon: UploadCloud,
+        roles: ['admin', 'pharmacy_manager', 'data_analyst'],
+      },
     ],
   },
   {
     title: 'AI Decision Engines',
     items: [
-      { name: 'Demand Forecasting', href: '/forecasting', icon: TrendingUp },
-      { name: 'Stockout Intelligence', href: '/stockout-intelligence', icon: AlertTriangle },
-      { name: 'Expiry Prevention', href: '/expiry-prevention', icon: Clock },
-      { name: 'Redistribution Optimizer', href: '/redistribution', icon: RefreshCw },
-      { name: 'AI Model Laboratory', href: '/ai-laboratory', icon: Cpu },
+      {
+        name: 'Demand Forecasting',
+        href: '/forecasting',
+        icon: TrendingUp,
+        roles: ['admin', 'pharmacy_manager', 'regional_manager', 'data_analyst'],
+      },
+      {
+        name: 'Stockout Intelligence',
+        href: '/stockout-intelligence',
+        icon: AlertTriangle,
+        roles: ALL_AUTHENTICATED_ROLES,
+      },
+      {
+        name: 'Expiry Prevention',
+        href: '/expiry-prevention',
+        icon: Clock,
+        roles: ALL_AUTHENTICATED_ROLES,
+      },
+      {
+        name: 'Redistribution Optimizer',
+        href: '/redistribution',
+        icon: RefreshCw,
+        roles: ['admin', 'pharmacy_manager', 'regional_manager'],
+      },
+      {
+        name: 'AI Model Laboratory',
+        href: '/ai-laboratory',
+        icon: Cpu,
+        roles: ['admin', 'regional_manager', 'data_analyst'],
+      },
     ],
   },
   {
     title: 'Governance & Analytics',
     items: [
-      { name: 'Data Quality (DQI)', href: '/data-quality', icon: CheckCircle2 },
-      { name: 'Reports & Analytics', href: '/reports', icon: FileBarChart2 },
-      { name: 'Audit & Compliance', href: '/audit-logs', icon: ShieldCheck },
+      {
+        name: 'Data Quality (DQI)',
+        href: '/data-quality',
+        icon: CheckCircle2,
+        roles: ['admin', 'pharmacy_manager', 'regional_manager', 'data_analyst', 'auditor'],
+      },
+      {
+        name: 'Reports & Analytics',
+        href: '/reports',
+        icon: FileBarChart2,
+        roles: ALL_AUTHENTICATED_ROLES,
+      },
+      {
+        name: 'Audit & Compliance',
+        href: '/audit-logs',
+        icon: ShieldCheck,
+        roles: ['admin', 'auditor'],
+      },
     ],
   },
   {
     title: 'Administration',
     items: [
-      { name: 'Facilities Directory', href: '/facilities', icon: Building2 },
+      {
+        name: 'Facilities Directory',
+        href: '/facilities',
+        icon: Building2,
+        roles: ALL_AUTHENTICATED_ROLES,
+      },
       { name: 'User Management', href: '/users', icon: Users, roles: ['admin'] },
-      { name: 'System Settings', href: '/settings', icon: SettingsIcon },
+      { name: 'System Settings', href: '/settings', icon: SettingsIcon, roles: ['admin'] },
     ],
   },
 ];
 
-const QUICK_ALERTS = [
-  {
-    id: 1,
-    title: 'Critical Stockout: Amoxicillin 500mg',
-    facility: 'Jimma University Medical Center',
-    severity: 'critical',
-    time: '12m ago',
-    href: '/stockout-intelligence',
-  },
-  {
-    id: 2,
-    title: 'Impending Expiry: Artemether-Lumefantrine',
-    facility: 'Tikur Anbessa Specialized Hospital',
-    severity: 'high',
-    time: '45m ago',
-    href: '/expiry-prevention',
-  },
-  {
-    id: 3,
-    title: 'MILP Transfer Route Formulated',
-    facility: "St. Paul's MMC -> Hawassa Referral",
-    severity: 'info',
-    time: '2h ago',
-    href: '/redistribution',
-  },
-];
+const ALLOW_MOCK_FALLBACK = process.env.NEXT_PUBLIC_APP_ENV !== 'production';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -194,29 +268,47 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   const canViewItem = (item: NavItem) => {
     if (!item.roles || item.roles.length === 0) return true;
-    const role = (user?.role || '').toLowerCase();
-    if (!role) return false;
-    if (item.roles.includes(role)) return true;
-    if (item.roles.includes('admin') && role === 'system_admin') return true;
-    return false;
+    const canonicalRole = normalizeRoleName(user?.role);
+    if (!canonicalRole) return false;
+    return item.roles.includes(canonicalRole);
+  };
+
+  const isRoutePermitted = () => {
+    if (!pathname || pathname === '/notifications') return true;
+    const allItems = navSections.flatMap((section) => section.items);
+    const matching = allItems
+      .filter((item) => pathname === item.href || pathname.startsWith(`${item.href}/`))
+      .sort((a, b) => b.href.length - a.href.length);
+    if (matching.length === 0) return true;
+    return canViewItem(matching[0]);
   };
 
   const unreadCount = liveAlerts.filter((a) => !a.isRead).length;
   const currentSectionTitle =
     pathname.split('/')[1]?.replace(/-/g, ' ') || 'Executive Overview';
-  const normalizedRole = (user?.role || '').toLowerCase();
-  const hasCrossFacilityScope = [
-    'admin',
-    'system_admin',
-    'regional_manager',
-    'regional_supply_chain_manager',
-    'data_analyst',
-    'auditor',
-  ].includes(normalizedRole);
-  const displayRole = user?.role?.replace(/_/g, ' ') || 'Healthcare Staff';
-  const displayFacility = user?.facility_name || 'Tikur Anbessa Specialized Hospital';
-  const displayFacilityCode = user?.facility_id ? `ETH-FAC-${user.facility_id}` : 'ETH-ADD-TASH';
-  const accessScopeLabel = hasCrossFacilityScope ? 'Cross-Facility Network' : 'Facility-Scoped';
+  const normalizedRole = normalizeRoleName(user?.role);
+  const hasGlobalScope = ['admin', 'data_analyst', 'auditor'].includes(normalizedRole);
+  const hasRegionalScope = normalizedRole === 'regional_manager';
+  const displayRole = normalizedRole.replace(/_/g, ' ') || 'Healthcare Staff';
+  const displayFacility =
+    user?.facility_name ||
+    (hasGlobalScope
+      ? 'National Network'
+      : hasRegionalScope
+      ? 'Regional Network'
+      : 'Unassigned Facility');
+  const displayFacilityCode = user?.facility_id
+    ? `ETH-FAC-${user.facility_id}`
+    : hasGlobalScope
+    ? 'ETH-NAT'
+    : hasRegionalScope
+    ? 'ETH-REG'
+    : 'ETH-UNASSIGNED';
+  const accessScopeLabel = hasGlobalScope
+    ? 'National Network'
+    : hasRegionalScope
+    ? 'Regional Network'
+    : 'Facility-Scoped';
 
   const renderProfileDropdown = (onClose: () => void, positionClass: string) => (
     <div
@@ -557,12 +649,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   </div>
 
                   <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
-                    {(notificationsLoaded ? liveAlerts : QUICK_ALERTS).length === 0 ? (
+                    {!notificationsLoaded ? (
+                      <div className="px-4 py-6 text-center text-slate-500">
+                        {ALLOW_MOCK_FALLBACK ? 'Loading clinical alerts...' : 'Synchronizing live alerts...'}
+                      </div>
+                    ) : liveAlerts.length === 0 ? (
                       <div className="px-4 py-6 text-center text-slate-500">
                         All alerts reviewed. Zero active anomalies.
                       </div>
                     ) : (
-                      (notificationsLoaded ? liveAlerts : QUICK_ALERTS).map((alert: any) => (
+                      liveAlerts.map((alert: any) => (
                         <Link
                           key={alert.id}
                           href={(alert.actionUrl || alert.href || '/notifications') as any}
@@ -657,7 +753,31 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </header>
 
         {/* Main Scroll Container */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">{children}</main>
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">
+          {isRoutePermitted() ? (
+            children
+          ) : (
+            <div className="max-w-lg mx-auto mt-16 bg-white rounded-2xl border border-rose-200 shadow-sm p-6 text-center space-y-3">
+              <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+                <ShieldCheck className="w-6 h-6" />
+              </div>
+              <h2 className="text-base font-bold text-slate-900">
+                Role Access Restricted
+              </h2>
+              <p className="text-xs text-slate-600">
+                Your current RBAC role (<span className="font-semibold capitalize">{displayRole}</span>) does not include access to <span className="font-mono">{pathname}</span>.
+              </p>
+              <div className="pt-2">
+                <Link
+                  href="/dashboard"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors"
+                >
+                  Return to Executive Overview
+                </Link>
+              </div>
+            </div>
+          )}
+        </main>
       </div>
     </div>
   );

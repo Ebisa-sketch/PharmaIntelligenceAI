@@ -1239,6 +1239,32 @@ export const expiryApi = {
   },
 };
 
+function mapRedistributionProposal(item: any): RedistributionProposal {
+  return {
+    id: item.id,
+    source_facility_id: item.source_facility_id,
+    source_facility_name: item.source_facility_name || `Facility #${item.source_facility_id}`,
+    target_facility_id: item.target_facility_id,
+    target_facility_name: item.target_facility_name || `Facility #${item.target_facility_id}`,
+    medicine_id: item.medicine_id,
+    medicine_name: item.medicine_name || 'Essential Medicine',
+    medicine_code: item.medicine_code || `MED-${item.medicine_id}`,
+    batch_id: item.batch_id ?? 1,
+    batch_number: item.batch_number || 'N/A',
+    recommended_quantity: item.quantity_recommended ?? item.recommended_quantity ?? 0,
+    distance_km: item.transport_distance_km ?? item.distance_km ?? 0,
+    transport_cost_etb: item.estimated_transfer_cost_etb ?? item.transport_cost_etb ?? 0,
+    net_value_saved_etb: item.prevented_wastage_cost_etb ?? item.net_value_saved_etb ?? 0,
+    priority: item.priority || 'Medium',
+    status: item.status || 'Pending',
+    created_at: item.created_at || new Date().toISOString(),
+    shelf_life_viable: true,
+    donor_safety_stock_protected: true,
+    recipient_deficit_resolved: true,
+    rejection_reason: item.rejection_reason,
+  };
+}
+
 export const redistributionApi = {
   async listRecommendations(facilityId?: number, status?: string): Promise<RedistributionProposal[]> {
     try {
@@ -1345,29 +1371,84 @@ export const redistributionApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    return (raw || []).map((item) => ({
-      id: item.id,
-      source_facility_id: item.source_facility_id,
-      source_facility_name: item.source_facility_name || `Facility #${item.source_facility_id}`,
-      target_facility_id: item.target_facility_id,
-      target_facility_name: item.target_facility_name || `Facility #${item.target_facility_id}`,
-      medicine_id: item.medicine_id,
-      medicine_name: item.medicine_name || 'Essential Medicine',
-      medicine_code: item.medicine_code || `MED-${item.medicine_id}`,
-      batch_id: item.batch_id ?? 1,
-      batch_number: item.batch_number || 'N/A',
-      recommended_quantity: item.quantity_recommended ?? item.recommended_quantity ?? 0,
-      distance_km: item.transport_distance_km ?? item.distance_km ?? 0,
-      transport_cost_etb: item.estimated_transfer_cost_etb ?? item.transport_cost_etb ?? 0,
-      net_value_saved_etb: item.prevented_wastage_cost_etb ?? item.net_value_saved_etb ?? 0,
-      priority: item.priority || 'Medium',
-      status: item.status || 'Pending',
-      created_at: item.created_at || new Date().toISOString(),
-      shelf_life_viable: true,
-      donor_safety_stock_protected: true,
-      recipient_deficit_resolved: true,
-      rejection_reason: item.rejection_reason,
-    }));
+    return (raw || []).map(mapRedistributionProposal);
+  },
+
+  async runOptimizationAsync(params?: {
+    region?: string;
+    max_distance_km?: number;
+    max_transport_distance_km?: number;
+    min_expiry_months?: number;
+    donor_safety_stock_days?: number;
+    cost_shortage_penalty?: number;
+    penalty_stockout_per_unit?: number;
+    cost_waste_penalty?: number;
+    penalty_expiry_per_unit?: number;
+    cost_transport_per_km_unit?: number;
+  }): Promise<{ job_id: string; status: string; recommendations: RedistributionProposal[] }> {
+    const payload = {
+      region: params?.region,
+      max_distance_km: params?.max_distance_km ?? params?.max_transport_distance_km ?? 350.0,
+      min_expiry_months: params?.min_expiry_months ?? (params?.donor_safety_stock_days ? Math.max(1, Math.round(params.donor_safety_stock_days / 30)) : 3),
+      cost_shortage_penalty: params?.cost_shortage_penalty ?? params?.penalty_stockout_per_unit ?? 100.0,
+      cost_waste_penalty: params?.cost_waste_penalty ?? params?.penalty_expiry_per_unit ?? 50.0,
+      cost_transport_per_km_unit: params?.cost_transport_per_km_unit ?? 0.05,
+    };
+    const queued = await apiRequest<any>('/redistribution/optimize-async', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (queued.status !== 'Running') {
+      return {
+        job_id: queued.job_id,
+        status: queued.status,
+        recommendations: (queued.recommendations || []).map(mapRedistributionProposal),
+      };
+    }
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const polled = await apiRequest<any>(
+        `/redistribution/optimize-jobs/${encodeURIComponent(queued.job_id)}`
+      );
+      if (polled.status !== 'Running') {
+        if (polled.status === 'Failed') {
+          throw new Error(polled.error || 'Background optimization job failed.');
+        }
+        return {
+          job_id: polled.job_id,
+          status: polled.status,
+          recommendations: (polled.recommendations || []).map(mapRedistributionProposal),
+        };
+      }
+    }
+    return {
+      job_id: queued.job_id,
+      status: 'Running',
+      recommendations: [],
+    };
+  },
+
+  async listRecommendationsPaginated(
+    page = 1,
+    pageSize = 20,
+    facilityId?: number,
+    status?: string,
+    priority?: string
+  ): Promise<{ items: RedistributionProposal[]; total: number; page: number; page_size: number; total_pages: number }> {
+    const params = new URLSearchParams();
+    params.set('page', String(page));
+    params.set('page_size', String(pageSize));
+    if (facilityId) params.set('facility_id', String(facilityId));
+    if (status) params.set('status', status);
+    if (priority) params.set('priority', priority);
+    const res = await apiRequest<any>(`/redistribution/recommendations/paginated?${params.toString()}`);
+    return {
+      items: (res.items || []).map(mapRedistributionProposal),
+      total: Number(res.total || 0),
+      page: Number(res.page || page),
+      page_size: Number(res.page_size || pageSize),
+      total_pages: Number(res.total_pages || 0),
+    };
   },
 
   async createManualProposal(payload: {
@@ -1734,6 +1815,20 @@ export const auditLogsApi = {
     }
   },
 
+  async listPaginated(
+    page = 1,
+    pageSize = 20,
+    action?: string,
+    entityType?: string
+  ): Promise<{ items: AuditLogEntry[]; total: number; page: number; page_size: number; total_pages: number }> {
+    const params = new URLSearchParams();
+    params.set('page', String(page));
+    params.set('page_size', String(pageSize));
+    if (action) params.set('action', action);
+    if (entityType) params.set('entity_type', entityType);
+    return await apiRequest(`/audit-logs/paginated?${params.toString()}`);
+  },
+
   async exportCsv(action?: string, entityType?: string): Promise<string> {
     const params = new URLSearchParams();
     if (action) params.set('action', action);
@@ -1818,6 +1913,38 @@ export const experimentsApi = {
         },
         timestamp: new Date().toISOString(),
       };
+    }
+  },
+
+  async runAsync(payload: Record<string, any>): Promise<ExperimentRun> {
+    try {
+      const queued = await apiRequest<ExperimentRun>('/experiments/run-async', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (queued.status !== 'Running') return queued;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        const polled = await apiRequest<ExperimentRun>(
+          `/experiments/${encodeURIComponent(queued.experiment_id)}`
+        );
+        if (polled.status !== 'Running') return polled;
+      }
+      return queued;
+    } catch (err) {
+      assertOfflineAllowed(err);
+      return await experimentsApi.run(payload);
+    }
+  },
+
+  async get(experimentId: string): Promise<ExperimentRun | null> {
+    try {
+      return await apiRequest<ExperimentRun>(
+        `/experiments/${encodeURIComponent(experimentId)}`
+      );
+    } catch (err) {
+      assertOfflineAllowed(err);
+      return null;
     }
   },
 

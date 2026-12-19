@@ -8,7 +8,7 @@ from app.api.dependencies import (
     get_current_user,
     require_roles,
     check_facility_access,
-    resolve_scoped_facility_id,
+    resolve_scoped_facility_ids,
 )
 from app.models.data_quality import DataQualityIssue
 from app.models.user import User
@@ -66,11 +66,11 @@ def list_data_quality_issues(
     current_user: User = Depends(get_current_user),
 ):
     """Returns paginated list of logged data quality issues, filterable by facility, import job, severity, and resolution status."""
-    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
+    scoped_ids = resolve_scoped_facility_ids(current_user, facility_id, db=db)
 
     service = DataQualityService(db)
     issues = service.get_quality_issues(
-        facility_id=scoped_facility_id,
+        facility_ids=scoped_ids,
         import_id=import_id,
         severity=severity,
         is_resolved=is_resolved,

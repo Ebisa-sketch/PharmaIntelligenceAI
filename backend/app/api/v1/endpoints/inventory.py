@@ -14,7 +14,7 @@ from app.api.dependencies import (
     get_current_user,
     check_facility_access,
     require_roles,
-    resolve_scoped_facility_id,
+    resolve_scoped_facility_ids,
 )
 from app.models.user import User
 
@@ -30,9 +30,9 @@ def list_inventory(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
+    scoped_ids = resolve_scoped_facility_ids(current_user, facility_id, db=db)
     repo = InventoryRepository(db)
-    return repo.list_by_facility(facility_id=scoped_facility_id, stock_status=stock_status, skip=skip, limit=limit)
+    return repo.list_by_facility(facility_ids=scoped_ids, stock_status=stock_status, skip=skip, limit=limit)
 
 
 @router.post("/transactions", response_model=TransactionResponse, status_code=status.HTTP_201_CREATED)
@@ -57,9 +57,9 @@ def list_transactions(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
+    scoped_ids = resolve_scoped_facility_ids(current_user, facility_id, db=db)
     repo = InventoryRepository(db)
-    return repo.list_transactions(facility_id=scoped_facility_id, medicine_id=medicine_id, skip=skip, limit=limit)
+    return repo.list_transactions(facility_ids=scoped_ids, medicine_id=medicine_id, skip=skip, limit=limit)
 
 
 @router.post("/recalculate-consumption", summary="Recalculate average monthly consumption from bin-card history")
@@ -70,10 +70,10 @@ def recalculate_consumption(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacy_manager"])),
 ) -> Dict[str, Any]:
-    scoped_facility_id = resolve_scoped_facility_id(current_user, facility_id)
+    scoped_ids = resolve_scoped_facility_ids(current_user, facility_id, db=db)
     service = InventoryService(db)
     return service.recalculate_consumption_rates(
-        facility_id=scoped_facility_id,
+        facility_ids=scoped_ids,
         window_days=window_days,
         user_id=current_user.id,
         ip_address=get_client_ip(request),

@@ -45,7 +45,7 @@
 
 1. **Data Quality Intelligence (DQI):** Multi-dimensional record assessment evaluating Completeness, Consistency, Timeliness, Validity, and Stock Reconciliation ($\text{Closing Stock} = \text{Opening} + \text{Receipts} - \text{Issues} + \text{Adjustments}$).
 2. **Medicine Demand Forecasting:** Adaptive algorithm selection using Syntetos-Boylan categorization (ADI = 1.32, $\text{CV}^2 = 0.49$) across Smooth, Intermittent, Erratic, and Lumpy patterns, integrated with stockout de-censoring ($y_{\text{adj}} = y_{\text{obs}} / R$).
-3. **Stockout Risk Intelligence:** Calibrated probabilistic early warning (AUC 0.967) estimating the likelihood that usable stock will be exhausted before replenishment delivery, explained via TreeSHAP feature attribution.
+3. **Stockout Risk Intelligence:** Calibrated probabilistic early warning estimating the likelihood that usable stock will be exhausted before replenishment delivery, explained via TreeSHAP feature attribution *(reproducible chronological holdout: ROC-AUC 1.000, F1 0.769, Brier 0.009 on `stockout_features.csv` `n=880` cohort rows; earlier synthetic benchmark reported AUC 0.967 — prospective real-world clinical validation pending)*.
 4. **Expiry Prevention Intelligence:** First-Expired First-Out (FEFO) batch-level velocity matching calculating Projected Under-Utilization (PUU) and salvaging expiring batches before disposal thresholds.
 5. **Redistribution Optimization:** SCIP / Google OR-Tools Mixed-Integer Linear Programming (MILP) balancing multi-commodity logistics transfer costs against stockout penalties and expiring inventory salvage value.
 
@@ -57,7 +57,7 @@
 |---|---|---|
 | **RQ1: Data Quality** | Unreliable, delayed, and non-reconciled pharmacy records | 5-Dimensional DQI Engine + automated ledger reconciliation and CSV pre-validation. |
 | **RQ2: Demand Forecasting** | Intermittent dispensing & stockout-censored zeroes | Syntetos-Boylan classification (Croston-SBA + HistGradientBoosting) with in-stock ratio de-censoring ($R = \frac{T - S}{T}$). |
-| **RQ3: Stockout Risk** | Static buffer rules fail during erratic epidemic spikes | Multi-feature Random Forest/HistGB classifier (AUC 0.967) estimating shortage probability prior to lead-time delivery. |
+| **RQ3: Stockout Risk** | Static buffer rules fail during erratic epidemic spikes | Multi-feature Random Forest/HistGB classifier (cohort holdout F1 0.769 / ROC-AUC 1.000; synthetic benchmark AUC 0.967) estimating shortage probability prior to lead-time delivery. |
 | **RQ4: Expiry Prevention** | Calendar-only alerts trigger high false alarms & waste | Batch shelf-life matched against de-censored consumption velocity ($PUU = \text{Batch Qty} - \text{Consumption to Expiry}$). |
 | **RQ5: Redistribution** | Fragmented isolated facilities with high transport costs | Constrained MILP optimization with maximum radius bounds, cold-chain preservation, and tripartite waybills. |
 | **RQ6: Explainability** | Black-box AI recommendations lack clinical trust | TreeSHAP cooperative game-theoretic attribution decomposing risk drivers into transparent Birr and unit factors. |

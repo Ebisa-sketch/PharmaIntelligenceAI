@@ -49,4 +49,20 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path, monkeypatch):
     assert "notification_reads" in tables_final
     assert "has_cold_chain" in {c["name"] for c in inspect(engine).get_columns("facilities")}
     assert "storage_requirement" in {c["name"] for c in inspect(engine).get_columns("medicines")}
+
+    from sqlalchemy import text
+    import pytest
+
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO audit_logs (action, entity_type, entity_id, details, timestamp, created_at, updated_at) "
+                "VALUES ('MIGRATION_TEST', 'AuditLog', '1', 'ok', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            )
+        )
+        with pytest.raises(Exception, match="immutable"):
+            conn.execute(text("UPDATE audit_logs SET action = 'TAMPERED' WHERE action = 'MIGRATION_TEST'"))
+        with pytest.raises(Exception, match="immutable"):
+            conn.execute(text("DELETE FROM audit_logs WHERE action = 'MIGRATION_TEST'"))
+
     engine.dispose()

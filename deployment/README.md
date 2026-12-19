@@ -4,36 +4,42 @@ This directory contains containerization profiles, reverse-proxy definitions, en
 
 ## Contents
 
-- **`docker/`**: Multi-stage Dockerfiles (`backend.Dockerfile`, `frontend.Dockerfile`, `ml.Dockerfile`) and `backend-entrypoint.sh` (runs `alembic upgrade head`, idempotent initial admin/RBAC bootstrap, and Uvicorn).
+- **`docker/`**: Multi-stage Dockerfiles (`backend.Dockerfile`, `frontend.Dockerfile`, `ml.Dockerfile`) and `backend-entrypoint.sh` (ensures ML artifacts, runs `alembic upgrade head`, idempotent initial admin/RBAC bootstrap, and Uvicorn with trusted proxy headers).
 - **`nginx/`**: Reverse-proxy configuration routing `/api/*` and `/health` to FastAPI (`backend:8000`) with auth rate-limiting and `/` to Next.js (`frontend:3000`).
 - **`environments/`**: Production environment template (`.env.production.example`).
-- **`monitoring/`**: Placeholder for Prometheus/Grafana scraping configurations.
+- **`monitoring/`**: Prometheus scrape config and alert rules.
 
 ## Option 1: Production Deployment with Docker Compose + Nginx
 
-1. Copy the production environment template to the repository root and set strong credentials:
-   ```bash
-   cp deployment/environments/.env.production.example .env
+1. Copy the production environment template to the repository root (PowerShell) and set strong credentials:
+   ```powershell
+   Copy-Item deployment/environments/.env.production.example .env
    ```
-   Update at minimum `SECRET_KEY`, `POSTGRES_PASSWORD`, `INITIAL_ADMIN_PASSWORD`, and `BACKEND_CORS_ORIGINS`.
+   Update at minimum `SECRET_KEY`, `POSTGRES_PASSWORD`, `INITIAL_ADMIN_PASSWORD`, `TRUSTED_PROXIES`, and `BACKEND_CORS_ORIGINS` (non-local CORS origins must use `https://` when `ENVIRONMENT=production`).
 
-2. Build and start PostgreSQL, FastAPI backend (with automatic migrations + initial admin bootstrap), Next.js standalone frontend, and Nginx reverse proxy:
-   ```bash
+2. Build and start PostgreSQL, Redis, FastAPI backend (with automatic migrations + initial admin bootstrap), Next.js standalone frontend, and Nginx reverse proxy:
+   ```powershell
    docker compose up -d --build
    ```
 
 3. Verify service health:
-   ```bash
+   ```powershell
    docker compose ps
-   curl -f http://localhost/health
-   curl -f http://localhost/api/v1/health
+   Invoke-RestMethod http://localhost/health
+   Invoke-RestMethod http://localhost/api/v1/health
    ```
 
-4. *(Optional)* Seed full Ethiopian demonstration facilities, medicines, and sample inventory into the running backend container:
-   ```bash
+4. Database backup and restore verification (PowerShell):
+   ```powershell
+   .\scripts\database\backup_postgres.ps1 -OutputDir backups
+   .\scripts\database\restore_postgres.ps1 -BackupFile backups\pharmaintelligence_db_YYYYMMDD_HHMMSS.dump -VerifyOnly
+   ```
+
+5. *(Optional)* Seed demonstration facilities, medicines, and sample inventory into the running backend container:
+   ```powershell
    docker compose exec backend python /app/scripts/database/seed_database.py
    ```
-   *(Note: If you set `ENVIRONMENT=production`, put TLS/HTTPS in front of Nginx—e.g., Caddy, Cloudflare, or Certbot—so `Secure` HttpOnly refresh cookies are transmitted by browsers over HTTPS. For HTTP-only local/LAN Docker testing, set `ENVIRONMENT=development` in `.env`.)*
+   *(Note: When `ENVIRONMENT=production`, terminate TLS/HTTPS in front of Nginx—e.g., Caddy, Cloudflare, or Certbot—so `Secure` HttpOnly refresh cookies and `https://` CORS policies operate cleanly. For HTTP-only local/LAN Docker testing, set `ENVIRONMENT=development` in `.env`.)*
 
 ## Option 2: Cloud PaaS (Render / Railway + Vercel)
 

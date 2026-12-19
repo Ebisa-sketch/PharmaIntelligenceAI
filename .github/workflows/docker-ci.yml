@@ -37,7 +37,12 @@ jobs:
           context: .
           file: deployment/docker/backend.Dockerfile
           push: false
+          load: true
           tags: pharmaintelligence-backend:ci
+
+      - name: Smoke Test Backend Image Dependencies & Artifacts
+        run: |
+          docker run --rm --entrypoint python pharmaintelligence-backend:ci -c "import numpy, pandas, sklearn, ortools, openpyxl, redis; from app.ml.stockout_classifier import StockoutRiskClassifier; clf = StockoutRiskClassifier(); assert clf.loaded_from_artifact, 'Stockout model artifact missing'"
 
       - name: Build Frontend Image
         uses: docker/build-push-action@v6
@@ -45,10 +50,10 @@ jobs:
           context: .
           file: deployment/docker/frontend.Dockerfile
           push: false
+          tags: pharmaintelligence-frontend:ci
           build-args: |
             NEXT_PUBLIC_API_URL=/api/v1
             NEXT_PUBLIC_APP_ENV=production
-          tags: pharmaintelligence-frontend:ci
 
       - name: Build ML Worker Image
         uses: docker/build-push-action@v6
@@ -56,4 +61,9 @@ jobs:
           context: .
           file: deployment/docker/ml.Dockerfile
           push: false
+          load: true
           tags: pharmaintelligence-ml:ci
+
+      - name: Smoke Test ML Worker Image
+        run: |
+          docker run --rm --entrypoint python pharmaintelligence-ml:ci -c "import numpy, pandas, sklearn; from pathlib import Path; assert Path('/app/models/artifacts/stockout/stockout_classifier.joblib').exists(), 'Missing ML artifact'"

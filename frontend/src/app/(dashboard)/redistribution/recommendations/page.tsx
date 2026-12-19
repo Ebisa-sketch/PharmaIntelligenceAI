@@ -18,18 +18,24 @@ import {
   Truck
 } from 'lucide-react';
 import { redistributionApi, facilitiesApi } from '@/lib/api';
+import { useAuth } from '@/hooks/useAuth';
 import { RedistributionProposal, Facility } from '@/types';
 import DemoAlert from '@/components/ui/DemoAlert';
 import Pagination from '@/components/ui/Pagination';
 import EmptyState from '@/components/ui/EmptyState';
 
 export default function RedistributionRecommendationsPage() {
+  const { user } = useAuth();
+  const canOptimize = ['admin', 'system_admin', 'regional_manager', 'regional_supply_chain_manager'].includes(
+    (user?.role || '').toLowerCase()
+  );
   const [proposals, setProposals] = useState<RedistributionProposal[]>([]);
   const [facilities, setFacilities] = useState<Facility[]>([]);
   const [selectedFacility, setSelectedFacility] = useState<number | 'all'>('all');
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const [optError, setOptError] = useState<string | null>(null);
 
   // MILP Optimizer Modal & Execution State
   const [isOptimizerOpen, setIsOptimizerOpen] = useState(false);
@@ -49,23 +55,43 @@ export default function RedistributionRecommendationsPage() {
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
+  const [totalItems, setTotalItems] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const pageSize = 10;
 
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [facs, props] = await Promise.all([
+      const facArg = selectedFacility === 'all' ? undefined : selectedFacility;
+      const prioArg = priorityFilter === 'all' ? undefined : priorityFilter;
+      const [facs, pagedProps] = await Promise.all([
         facilitiesApi.list(),
-        redistributionApi.listRecommendations(selectedFacility === 'all' ? undefined : selectedFacility),
+        redistributionApi
+          .listRecommendationsPaginated(currentPage, pageSize, facArg, undefined, prioArg)
+          .catch(async (err) => {
+            if (process.env.NEXT_PUBLIC_APP_ENV === 'production') {
+              throw err;
+            }
+            const fallback = await redistributionApi.listRecommendations(facArg);
+            return {
+              items: fallback.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+              total: fallback.length,
+              page: currentPage,
+              page_size: pageSize,
+              total_pages: Math.max(1, Math.ceil(fallback.length / pageSize)),
+            };
+          }),
       ]);
       setFacilities(facs);
-      setProposals(props);
+      setProposals(pagedProps.items);
+      setTotalItems(pagedProps.total);
+      setTotalPages(Math.max(1, pagedProps.total_pages || 1));
     } catch {
       // Fallback in API
     } finally {
       setIsLoading(false);
     }
-  }, [selectedFacility]);
+  }, [selectedFacility, priorityFilter, currentPage]);
 
   useEffect(() => {
     loadData();
@@ -73,9 +99,10 @@ export default function RedistributionRecommendationsPage() {
 
   const handleRunOptimizer = async () => {
     setIsOptimizing(true);
+    setOptError(null);
     const startTime = performance.now();
     try {
-      const results = await redistributionApi.runOptimization({
+      const job = await redistributionApi.runOptimizationAsync({
         region: optRegion === 'all' ? undefined : optRegion,
         max_distance_km: optMaxDistance,
         min_expiry_months: optMinExpiryMonths,
@@ -84,11 +111,12 @@ export default function RedistributionRecommendationsPage() {
         cost_transport_per_km_unit: optTransportCostKm,
       });
 
+      const results = job.recommendations || [];
       const runtimeMs = Math.round(performance.now() - startTime);
       const totalSaved = results.reduce((acc, r) => acc + (r.net_value_saved_etb ?? 0), 0);
 
       setSolverResult({
-        status: 'Optimal (PuLP CBC Simplex)',
+        status: job.status === 'Running' ? `Queued (${job.job_id})` : 'Optimal (OR-Tools SCIP)',
         totalRoutes: results.length,
         valueSavedEtb: totalSaved,
         runtimeMs,
@@ -97,8 +125,8 @@ export default function RedistributionRecommendationsPage() {
       // Reload fresh recommendations from backend
       await loadData();
       setIsOptimizerOpen(false);
-    } catch (err) {
-      console.error('Optimization error:', err);
+    } catch (err: any) {
+      setOptError(err?.message || 'Optimization execution failed.');
     } finally {
       setIsOptimizing(false);
     }
@@ -116,8 +144,7 @@ export default function RedistributionRecommendationsPage() {
     return true;
   });
 
-  const totalPages = Math.ceil(filteredProposals.length / pageSize) || 1;
-  const paginatedProposals = filteredProposals.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const paginatedProposals = filteredProposals;
 
   const totalSavedEtb = proposals.reduce((acc, p) => acc + (p.net_value_saved_etb ?? 0), 0);
   const highPriorityCount = proposals.filter(p => p.priority === 'High').length;
@@ -146,13 +173,18 @@ export default function RedistributionRecommendationsPage() {
             <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${isLoading ? 'animate-spin' : ''}`} />
             Refresh
           </button>
-          <button
-            onClick={() => setIsOptimizerOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition"
-          >
-            <Cpu className="w-3.5 h-3.5" />
-            Run MILP Optimizer
-          </button>
+          {canOptimize && (
+            <button
+              onClick={() => {
+                setOptError(null);
+                setIsOptimizerOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition"
+            >
+              <Cpu className="w-3.5 h-3.5" />
+              Run MILP Optimizer
+            </button>
+          )}
         </div>
       </div>
 
@@ -225,7 +257,10 @@ export default function RedistributionRecommendationsPage() {
             <Filter className="w-3.5 h-3.5 text-slate-400" />
             <select
               value={selectedFacility}
-              onChange={(e) => setSelectedFacility(e.target.value === 'all' ? 'all' : Number(e.target.value))}
+              onChange={(e) => {
+                setSelectedFacility(e.target.value === 'all' ? 'all' : Number(e.target.value));
+                setCurrentPage(1);
+              }}
               className="text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="all">All Facilities</option>
@@ -237,7 +272,10 @@ export default function RedistributionRecommendationsPage() {
 
           <select
             value={priorityFilter}
-            onChange={(e) => setPriorityFilter(e.target.value)}
+            onChange={(e) => {
+              setPriorityFilter(e.target.value);
+              setCurrentPage(1);
+            }}
             className="text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <option value="all">All Priorities</option>
@@ -344,7 +382,7 @@ export default function RedistributionRecommendationsPage() {
               currentPage={currentPage}
               totalPages={totalPages}
               onPageChange={setCurrentPage}
-              totalItems={filteredProposals.length}
+              totalItems={searchQuery.trim() ? filteredProposals.length : totalItems}
               pageSize={pageSize}
             />
           </div>
@@ -374,6 +412,12 @@ export default function RedistributionRecommendationsPage() {
             <p className="text-xs text-slate-500">
               Tune objective penalties and physical transport constraints before executing the Mixed-Integer Linear Programming solver over the active healthcare network.
             </p>
+
+            {optError && (
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                {optError}
+              </div>
+            )}
 
             {/* Parameter Controls */}
             <div className="space-y-4 text-xs">

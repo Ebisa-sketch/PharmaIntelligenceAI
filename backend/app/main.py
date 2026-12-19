@@ -13,12 +13,13 @@ from app.core.exceptions import (
     DataQualityValidationError,
     DuplicateEntityException,
     EntityNotFoundException,
+    ForbiddenActionException,
     OptimizationInfeasibleException,
     PharmaIntelligenceException,
     UnauthorizedActionException,
 )
 from app.core.logging import setup_logging, logger
-from app.core.security import api_rate_limiter
+from app.core.security import api_rate_limiter, extract_client_ip
 from app.database.connection import check_database_connection, engine, SessionLocal
 from app.database.base import Base
 from app.database.session import get_db
@@ -46,6 +47,23 @@ async def lifespan(app: FastAPI):
     elif is_healthy:
         try:
             Base.metadata.create_all(bind=engine)
+            if settings.DATABASE_URL.startswith("sqlite"):
+                from sqlalchemy import inspect, text
+
+                inspector = inspect(engine)
+                with engine.begin() as conn:
+                    fac_cols = {c["name"] for c in inspector.get_columns("facilities")}
+                    if "has_cold_chain" not in fac_cols:
+                        conn.execute(
+                            text("ALTER TABLE facilities ADD COLUMN has_cold_chain BOOLEAN NOT NULL DEFAULT 1")
+                        )
+                    med_cols = {c["name"] for c in inspector.get_columns("medicines")}
+                    if "storage_requirement" not in med_cols:
+                        conn.execute(
+                            text(
+                                "ALTER TABLE medicines ADD COLUMN storage_requirement VARCHAR(50) NOT NULL DEFAULT 'Ambient'"
+                            )
+                        )
             logger.info("Database schemas verified/created.")
             if settings.AUTO_BOOTSTRAP_DB and settings.ENVIRONMENT.lower() != "testing":
                 db = SessionLocal()
@@ -82,6 +100,7 @@ def _register_domain_exception_handlers(fastapi_app: FastAPI) -> None:
         (EntityNotFoundException, status.HTTP_404_NOT_FOUND),
         (DuplicateEntityException, status.HTTP_409_CONFLICT),
         (ConcurrentModificationException, status.HTTP_409_CONFLICT),
+        (ForbiddenActionException, status.HTTP_403_FORBIDDEN),
         (UnauthorizedActionException, status.HTTP_409_CONFLICT),
         (DataQualityValidationError, status.HTTP_400_BAD_REQUEST),
         (OptimizationInfeasibleException, status.HTTP_422_UNPROCESSABLE_CONTENT),
@@ -91,6 +110,14 @@ def _register_domain_exception_handlers(fastapi_app: FastAPI) -> None:
         @fastapi_app.exception_handler(exc_cls)
         async def _domain_exc_handler(request, exc: PharmaIntelligenceException, code: int = http_status):
             return JSONResponse(status_code=code, content={"detail": exc.message, "details": exc.details})
+
+    @fastapi_app.exception_handler(Exception)
+    async def _unhandled_exc_handler(request, exc: Exception):
+        logger.exception("Unhandled server exception on %s %s", request.method, request.url.path)
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": "Internal server error"},
+        )
 
 
 _register_domain_exception_handlers(app)
@@ -110,10 +137,7 @@ async def add_security_headers(request, call_next):
 
     # Enforce per-IP sliding-window rate limit on API routes (NFR-01.4)
     if request.url.path.startswith(settings.API_V1_STR) and not request.url.path.startswith(f"{settings.API_V1_STR}/health"):
-        client_host = (
-            request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-            or (request.client.host if request.client else "local")
-        )
+        client_host = extract_client_ip(request) or "local"
         allowed, retry_after = api_rate_limiter.is_allowed(f"api:{client_host}")
         if not allowed:
             return JSONResponse(

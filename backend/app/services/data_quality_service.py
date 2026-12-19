@@ -350,11 +350,16 @@ class DataQualityService:
         is_resolved: Optional[bool] = None,
         skip: int = 0,
         limit: int = 50,
+        facility_ids: Optional[List[int]] = None,
     ) -> List[DataQualityIssue]:
         """Queries logged data quality issues with optional filters."""
         query = self.db.query(DataQualityIssue)
         if facility_id:
             query = query.filter(DataQualityIssue.facility_id == facility_id)
+        elif facility_ids is not None:
+            if not facility_ids:
+                return []
+            query = query.filter(DataQualityIssue.facility_id.in_(facility_ids))
         if import_id:
             query = query.filter(DataQualityIssue.import_id == import_id)
         if severity:

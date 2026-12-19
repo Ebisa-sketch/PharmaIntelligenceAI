@@ -9,7 +9,7 @@ import { DemoAlert } from '@/components/ui/DemoAlert';
 import { Pagination } from '@/components/ui/Pagination';
 import { experimentsApi } from '@/lib/api';
 import { ExperimentRun } from '@/types';
-import { ArrowLeft, Play, Activity, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, Play, Activity, CheckCircle2, AlertTriangle } from 'lucide-react';
 
 const PAGE_SIZE = 8;
 
@@ -19,6 +19,7 @@ export default function ExperimentsPage() {
   const [running, setRunning] = useState(false);
   const [horizonDays, setHorizonDays] = useState(90);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
 
   useEffect(() => {
@@ -38,17 +39,26 @@ export default function ExperimentsPage() {
   const handleRunBenchmark = async () => {
     setRunning(true);
     setBannerMsg(null);
+    setErrorMsg(null);
     try {
-      const created = await experimentsApi.run({
+      const created = await experimentsApi.runAsync({
         algorithm: 'HistGradientBoosting + Croston-SBA Ensemble',
         split: 'Rolling-Origin Chronological CV',
         horizon_days: horizonDays,
       });
-      setExperiments((prev) => [created, ...prev]);
+      setExperiments((prev) => [created, ...prev.filter((e) => e.experiment_id !== created.experiment_id)]);
       setCurrentPage(1);
-      setBannerMsg(`Completed reproducible run ${created.experiment_id} (${horizonDays}d horizon).`);
+      if (created.status === 'Failed') {
+        setErrorMsg(`Benchmark run ${created.experiment_id} failed on the worker.`);
+      } else {
+        setBannerMsg(
+          created.status === 'Running'
+            ? `Queued experiment ${created.experiment_id} (${horizonDays}d horizon) in background worker.`
+            : `Completed reproducible run ${created.experiment_id} (${horizonDays}d horizon).`
+        );
+      }
     } catch (err) {
-      console.error(err);
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to trigger experiment run.');
     } finally {
       setRunning(false);
     }
@@ -107,6 +117,13 @@ export default function ExperimentsPage() {
         <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span>{bannerMsg}</span>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>{errorMsg}</span>
         </div>
       )}
 

@@ -76,11 +76,21 @@ def bootstrap_initial_data(db: Session) -> Dict[str, int]:
 
 
 def main() -> None:
-    from app.database.base import Base
+    from sqlalchemy import inspect
     from app.database.connection import SessionLocal, engine
     import app.models  # noqa: F401
 
-    Base.metadata.create_all(bind=engine)
+    inspector = inspect(engine)
+    existing_tables = set(inspector.get_table_names())
+    required_tables = {"roles", "facilities", "users"}
+    missing_tables = required_tables - existing_tables
+    if missing_tables:
+        missing_list = ", ".join(sorted(missing_tables))
+        raise RuntimeError(
+            f"Database schema incomplete (missing tables: {missing_list}). "
+            "Run 'alembic upgrade head' before invoking database bootstrap."
+        )
+
     db = SessionLocal()
     try:
         summary = bootstrap_initial_data(db)

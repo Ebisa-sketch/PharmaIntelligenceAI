@@ -15,11 +15,23 @@ import {
   Building2,
 } from 'lucide-react';
 import { redistributionApi } from '@/lib/api';
+import { useAuth } from '@/hooks/useAuth';
 import { RedistributionProposal } from '@/types';
 import DemoAlert from '@/components/ui/DemoAlert';
 import EmptyState from '@/components/ui/EmptyState';
 
 export default function RedistributionApprovalsPage() {
+  const { user } = useAuth();
+  const canApproveTransfers = [
+    'admin',
+    'system_admin',
+    'regional_manager',
+    'regional_supply_chain_manager',
+    'clinical_director',
+    'pharmacy_manager',
+    'facility_pharmacy_manager',
+    'pharmacist',
+  ].includes((user?.role || '').toLowerCase());
   const [proposals, setProposals] = useState<RedistributionProposal[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'in_transit'>('pending');
@@ -83,11 +95,12 @@ export default function RedistributionApprovalsPage() {
   };
 
   const handleDispatch = async (id: number) => {
+    setActionError(null);
     try {
       await redistributionApi.execute(id);
       setProposals(prev => prev.map(p => p.id === id ? { ...p, status: 'Completed' } : p));
-    } catch {
-      setProposals(prev => prev.map(p => p.id === id ? { ...p, status: 'Completed' } : p));
+    } catch (err: any) {
+      setActionError(err?.message || 'Unable to execute transfer dispatch.');
     }
   };
 
@@ -119,6 +132,13 @@ export default function RedistributionApprovalsPage() {
           Refresh
         </button>
       </div>
+
+      {actionError && !selectedProposal && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>{actionError}</span>
+        </div>
+      )}
 
       {/* Status KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -191,29 +211,31 @@ export default function RedistributionApprovalsPage() {
                     <span className="text-[11px] font-mono text-blue-600 font-bold">Proposal #{proposal.id}</span>
                     <h4 className="text-sm font-bold text-slate-900">{proposal.medicine_name}</h4>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => {
-                        setSelectedProposal(proposal);
-                        setActionType('reject');
-                        setActionError(null);
-                      }}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-medium transition"
-                    >
-                      <XCircle className="w-3.5 h-3.5" /> Reject
-                    </button>
-                    <button
-                      onClick={() => {
-                        setSelectedProposal(proposal);
-                        setActionType('approve');
-                        setApprovedQuantity(String(proposal.recommended_quantity ?? 0));
-                        setActionError(null);
-                      }}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shadow-xs transition"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Approve Transfer
-                    </button>
-                  </div>
+                  {canApproveTransfers && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => {
+                          setSelectedProposal(proposal);
+                          setActionType('reject');
+                          setActionError(null);
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-medium transition"
+                      >
+                        <XCircle className="w-3.5 h-3.5" /> Reject
+                      </button>
+                      <button
+                        onClick={() => {
+                          setSelectedProposal(proposal);
+                          setActionType('approve');
+                          setApprovedQuantity(String(proposal.recommended_quantity ?? 0));
+                          setActionError(null);
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium shadow-xs transition"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Approve Transfer
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
@@ -270,12 +292,14 @@ export default function RedistributionApprovalsPage() {
                     >
                       <FileText className="w-3.5 h-3.5 text-blue-600" /> Print Waybill
                     </button>
-                    <button
-                      onClick={() => handleDispatch(proposal.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium shadow-xs transition"
-                    >
-                      <Truck className="w-3.5 h-3.5" /> Execute & Mark In-Transit
-                    </button>
+                    {canApproveTransfers && (
+                      <button
+                        onClick={() => handleDispatch(proposal.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium shadow-xs transition"
+                      >
+                        <Truck className="w-3.5 h-3.5" /> Execute & Mark In-Transit
+                      </button>
+                    )}
                   </div>
                 </div>
 

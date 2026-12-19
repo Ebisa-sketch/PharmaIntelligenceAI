@@ -31,7 +31,12 @@ class OptimizationInfeasibleException(PharmaIntelligenceException):
 
 
 class UnauthorizedActionException(PharmaIntelligenceException):
-    """Raised when an operation is prohibited by business or security rules."""
+    """Raised when an operation is prohibited by business or state rules (409)."""
+    pass
+
+
+class ForbiddenActionException(PharmaIntelligenceException):
+    """Raised when an authenticated actor lacks authorization for a resource or scope (403)."""
     pass
 
 
