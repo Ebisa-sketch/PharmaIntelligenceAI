@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     REDIS_PORT: int = 6379
     REDIS_URL: str = ""
     RATE_LIMIT_ENABLED: bool = True
+    REDIS_FAIL_CLOSED: bool = True
     AUTH_RATE_LIMIT_MAX_ATTEMPTS: int = 10
     AUTH_RATE_LIMIT_WINDOW_SECONDS: int = 300
     ACCOUNT_LOCKOUT_MAX_ATTEMPTS: int = 5
@@ -118,14 +119,35 @@ class Settings(BaseSettings):
             raise RuntimeError(
                 "Production startup blocked: configure a strong SECRET_KEY (>= 32 chars) in environment variables."
             )
-        if self.AUTO_BOOTSTRAP_DB and (
-            self.INITIAL_ADMIN_PASSWORD in {"ReplaceWithStrongAdminPassword123!"}
-            or self.INITIAL_ADMIN_PASSWORD.startswith("ReplaceWith")
-            or len(self.INITIAL_ADMIN_PASSWORD.strip()) < 8
-        ):
-            raise RuntimeError(
-                "Production startup blocked: replace placeholder INITIAL_ADMIN_PASSWORD before bootstrapping."
-            )
+        insecure_admin_passwords = {
+            "admin123!secure",
+            "replacewithstrongadminpassword123!",
+            "admin123",
+            "admin123!",
+            "password",
+            "password123!",
+            "changeme",
+            "change-me",
+            "change-me-in-production",
+        }
+        if self.AUTO_BOOTSTRAP_DB:
+            admin_pw = (self.INITIAL_ADMIN_PASSWORD or "").strip()
+            admin_pw_lower = admin_pw.lower()
+            has_letter = any(ch.isalpha() for ch in admin_pw)
+            has_digit = any(ch.isdigit() for ch in admin_pw)
+            if (
+                admin_pw_lower in insecure_admin_passwords
+                or admin_pw_lower.startswith(("replacewith", "replace-with", "default-", "change-me"))
+                or len(admin_pw) < 12
+                or not (has_letter and has_digit)
+            ):
+                raise RuntimeError(
+                    "Production startup blocked: configure a strong non-default INITIAL_ADMIN_PASSWORD (>= 12 chars with letters and digits)."
+                )
+            if not (self.INITIAL_ADMIN_EMAIL or "").strip() or "@" not in self.INITIAL_ADMIN_EMAIL:
+                raise RuntimeError(
+                    "Production startup blocked: configure a valid INITIAL_ADMIN_EMAIL before bootstrapping."
+                )
         if self.DEBUG:
             raise RuntimeError("Production startup blocked: DEBUG must be False when ENVIRONMENT=production.")
         if "*" in self.BACKEND_CORS_ORIGINS:

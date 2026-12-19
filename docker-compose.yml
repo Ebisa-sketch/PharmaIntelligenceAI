@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-in-production}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting production containers}
       POSTGRES_DB: ${POSTGRES_DB:-pharmaintelligence_db}
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -38,16 +38,17 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-production}
       DEBUG: ${DEBUG:-False}
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY before starting production containers}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-change-me-in-production}@db:5432/${POSTGRES_DB:-pharmaintelligence_db}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting production containers}@db:5432/${POSTGRES_DB:-pharmaintelligence_db}
       BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:-http://localhost,http://localhost:3000}
-      INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-admin@pharmaintelligence.et}
-      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-Admin123!Secure}
+      INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:?Set INITIAL_ADMIN_EMAIL before starting production containers}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:?Set INITIAL_ADMIN_PASSWORD before starting production containers}
       AUTO_BOOTSTRAP_DB: ${AUTO_BOOTSTRAP_DB:-True}
       UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-True}
+      REDIS_FAIL_CLOSED: ${REDIS_FAIL_CLOSED:-True}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1/32,::1/128,172.16.0.0/12}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,172.16.0.0/12}
       FRONTEND_BASE_URL: ${FRONTEND_BASE_URL:-http://localhost}

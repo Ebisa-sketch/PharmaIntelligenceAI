@@ -24,6 +24,7 @@ def test_production_security_guard_rejects_insecure_defaults():
         ENVIRONMENT="production",
         DEBUG=True,
         SECRET_KEY="a" * 48,
+        INITIAL_ADMIN_PASSWORD="StrongProdAdmin#2026",
     )
     with pytest.raises(RuntimeError, match="DEBUG"):
         debug_prod.validate_production_security()
@@ -32,6 +33,7 @@ def test_production_security_guard_rejects_insecure_defaults():
         ENVIRONMENT="production",
         DEBUG=False,
         SECRET_KEY="x" * 48,
+        INITIAL_ADMIN_PASSWORD="StrongProdAdmin#2026",
     )
     valid_prod.validate_production_security()
 
@@ -608,3 +610,251 @@ def test_user_provisioning_supports_all_canonical_roles_and_aliases(
     )
     assert bad_res.status_code == 400
     assert "Unknown RBAC role" in bad_res.json()["detail"]
+
+
+def test_production_security_rejects_default_and_weak_admin_credentials(monkeypatch):
+    from app.core.config import Settings
+
+    base_kwargs = {
+        "ENVIRONMENT": "production",
+        "DEBUG": False,
+        "SECRET_KEY": "A" * 40 + "9z",
+        "AUTO_BOOTSTRAP_DB": True,
+        "INITIAL_ADMIN_EMAIL": "secops@pharmaintelligence.et",
+        "BACKEND_CORS_ORIGINS": ["https://pharma.moh.gov.et"],
+    }
+
+    for bad_pw in (
+        "Admin123!Secure",
+        "ReplaceWithStrongAdminPassword123!",
+        "Short1!a",
+        "NoDigitsPassword!",
+        "1234567890123",
+    ):
+        s = Settings(**base_kwargs, INITIAL_ADMIN_PASSWORD=bad_pw)
+        with pytest.raises(RuntimeError, match="INITIAL_ADMIN_PASSWORD"):
+            s.validate_production_security()
+
+    bad_email_settings = Settings(
+        **{**base_kwargs, "INITIAL_ADMIN_EMAIL": "invalid-email"},
+        INITIAL_ADMIN_PASSWORD="StrongProdAdmin#2026",
+    )
+    with pytest.raises(RuntimeError, match="INITIAL_ADMIN_EMAIL"):
+        bad_email_settings.validate_production_security()
+
+    valid_settings = Settings(**base_kwargs, INITIAL_ADMIN_PASSWORD="StrongProdAdmin#2026")
+    valid_settings.validate_production_security()
+
+
+def test_jwt_revocation_and_session_invalidation_fail_closed_and_cross_worker(db_session, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import timedelta
+    from sqlalchemy import create_engine
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.orm import sessionmaker
+    from app.core import security
+    from app.database.base import Base
+    from app.models.user import User
+
+    user = db_session.query(User).first()
+    assert user is not None
+
+    # 1. Missing JTI fails closed
+    assert security.is_token_revoked(None, db=db_session) is True
+
+    # 2. DB error during revocation check fails closed (returns True)
+    class BrokenDB:
+        def scalars(self, *args, **kwargs):
+            raise OperationalError("SELECT", {}, Exception("db connection lost"))
+
+        def get(self, *args, **kwargs):
+            raise OperationalError("SELECT", {}, Exception("db connection lost"))
+
+        def execute(self, *args, **kwargs):
+            raise OperationalError("DELETE", {}, Exception("db connection lost"))
+
+        def rollback(self):
+            pass
+
+    fresh_tok = security.create_access_token(user.id)
+    fresh_payload = security.decode_jwt_token(fresh_tok, expected_type="access")
+    with security._REVOKED_LOCK:
+        security._REVOKED_JTIS.pop(fresh_payload["jti"], None)
+        security._USER_SESSION_CUTOFFS.pop(user.id, None)
+
+    assert security.is_token_revoked(fresh_payload["jti"], db=BrokenDB()) is True
+    assert security.is_user_session_invalidated(user.id, fresh_payload["iat"], db=BrokenDB()) is True
+
+    # 3. DB error during revoke_token / revoke_user_sessions raises RuntimeError
+    with pytest.raises(RuntimeError, match="Failed to persist token revocation"):
+        security.revoke_token(fresh_tok, db=BrokenDB())
+    with pytest.raises(RuntimeError, match="Failed to persist session invalidation"):
+        security.revoke_user_sessions(user.id, db=BrokenDB())
+
+    # 4. Expired token revocation & cross-worker persistence
+    expired_tok = security.create_access_token(user.id, expires_delta=timedelta(seconds=-30))
+    exp_payload = security.decode_jwt_token(expired_tok, expected_type="access", verify_exp=False)
+    security.revoke_token(expired_tok, db=db_session)
+    with security._REVOKED_LOCK:
+        security._REVOKED_JTIS.clear()
+    # Expired row is past expires_at, whereas active token stays revoked across workers:
+    active_tok = security.create_access_token(user.id, expires_delta=timedelta(minutes=30))
+    active_payload = security.decode_jwt_token(active_tok, expected_type="access")
+    security.revoke_token(active_tok, db=db_session)
+    with security._REVOKED_LOCK:
+        security._REVOKED_JTIS.clear()
+    assert security.is_token_revoked(active_payload["jti"], db=db_session) is True
+    assert exp_payload["jti"] != active_payload["jti"]
+
+    # 5. Concurrent revocations & cross-worker session invalidation (dedicated file DB per-thread)
+    conc_engine = create_engine(
+        f"sqlite:///{tmp_path / 'concurrent_revocation.db'}",
+        connect_args={"check_same_thread": False, "timeout": 30.0},
+    )
+    Base.metadata.create_all(bind=conc_engine)
+    ConcSession = sessionmaker(autocommit=False, autoflush=False, bind=conc_engine)
+    tokens = [security.create_access_token(user.id) for _ in range(6)]
+
+    def _revoke_one(tok: str) -> str:
+        sess = ConcSession()
+        try:
+            security.revoke_token(tok, db=sess)
+            return security.decode_jwt_token(tok, verify_exp=False)["jti"]
+        finally:
+            sess.close()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jtis = list(pool.map(_revoke_one, tokens))
+    with security._REVOKED_LOCK:
+        security._REVOKED_JTIS.clear()
+    with ConcSession() as verify_sess:
+        for jti in jtis:
+            assert security.is_token_revoked(jti, db=verify_sess) is True
+    conc_engine.dispose()
+
+    pre_cutoff_iat = float(active_payload["iat"]) - 10.0
+    security.revoke_user_sessions(user.id, db=db_session)
+    with security._REVOKED_LOCK:
+        security._USER_SESSION_CUTOFFS.clear()
+    assert security.is_user_session_invalidated(user.id, pre_cutoff_iat, db=db_session) is True
+
+
+def test_redis_rate_limiter_fail_closed_in_prod_atomic_lua_and_concurrency(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    from app.core.config import settings
+    from app.core.security import AuthRateLimiter
+
+    # 1. Production outage with REDIS_FAIL_CLOSED=True must fail closed
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "REDIS_FAIL_CLOSED", True)
+    monkeypatch.setattr(settings, "REDIS_URL", "redis://127.0.0.1:6399/0")
+
+    outage_limiter = AuthRateLimiter(max_attempts=3, window_seconds=60, prefix="prodtest")
+    monkeypatch.setattr(outage_limiter, "_get_redis", lambda: None)
+    allowed, retry = outage_limiter.is_allowed("10.0.0.1")
+    assert allowed is False
+    assert retry >= 1
+
+    # 2. Atomic Redis Lua execution under concurrent requests
+    class FakeAtomicRedis:
+        def __init__(self):
+            self.counts = {}
+            self.lock = threading.Lock()
+
+        def eval(self, script, numkeys, key, *args):
+            with self.lock:
+                if "INCR" in script:
+                    val = self.counts.get(key, 0) + 1
+                    self.counts[key] = val
+                    return [val, int(args[0])]
+                limit = int(args[0])
+                count = self.counts.get(key, 0)
+                if count >= limit:
+                    return [0, int(args[1])]
+                return [1, 0]
+
+        def delete(self, key):
+            with self.lock:
+                self.counts.pop(key, None)
+
+    fake_redis = FakeAtomicRedis()
+    redis_limiter = AuthRateLimiter(max_attempts=4, window_seconds=60, prefix="luatest")
+    monkeypatch.setattr(redis_limiter, "_get_redis", lambda: fake_redis)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda _: redis_limiter.record_failure("client-1"), range(4)))
+    allowed_after, _ = redis_limiter.is_allowed("client-1")
+    assert allowed_after is False
+    redis_limiter.reset("client-1")
+    assert redis_limiter.is_allowed("client-1")[0] is True
+
+    # 3. Non-production development fallback still works when Redis is unavailable
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+    dev_limiter = AuthRateLimiter(max_attempts=2, window_seconds=60, prefix="devtest")
+    monkeypatch.setattr(dev_limiter, "_get_redis", lambda: None)
+    assert dev_limiter.is_allowed("dev-user")[0] is True
+    dev_limiter.record_failure("dev-user")
+    dev_limiter.record_failure("dev-user")
+    assert dev_limiter.is_allowed("dev-user")[0] is False
+    dev_limiter.reset("dev-user")
+
+
+def test_ml_artifact_provenance_and_strict_validation_gate(tmp_path):
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+    from scripts.ml.prepare_training_data import build_forecasting_features, build_stockout_features
+    from scripts.ml.train_models import train_forecasting_model, train_stockout_model
+
+    project_root = Path(__file__).resolve().parent.parent.parent.parent
+    data_dir = tmp_path / "processed"
+    interim_dir = tmp_path / "interim"
+    artifacts_dir = tmp_path / "artifacts"
+
+    build_forecasting_features(
+        salesdaily_path=project_root / "data" / "external" / "pharma_sales" / "salesdaily.csv",
+        output_path=data_dir / "forecasting_features.csv",
+    )
+    build_stockout_features(
+        raw_dir=project_root / "data" / "raw",
+        synthetic_dir=project_root / "data" / "synthetic" / "sample_data",
+        interim_path=interim_dir / "ethiopian_facility_monthly.csv",
+        output_path=data_dir / "stockout_features.csv",
+    )
+
+    f_meta = train_forecasting_model(data_dir, artifacts_dir / "forecasting")
+    s_meta = train_stockout_model(data_dir, artifacts_dir / "stockout")
+
+    for meta in (f_meta, s_meta):
+        assert meta["model_version"] == "1.0.0"
+        assert meta["data_version"].startswith("sha256:")
+        assert len(meta["data_sha256"]) == 64
+        assert "runtime_versions" in meta["training_config"]
+        assert meta["clinical_validation_status"].startswith("NOT_CLINICALLY_VALIDATED_")
+        assert "NOT clinically validated" in meta["advisory_notice"]
+
+    persisted_s = json.loads((artifacts_dir / "stockout" / "stockout_metadata.json").read_text(encoding="utf-8"))
+    assert persisted_s["data_sha256"] == s_meta["data_sha256"]
+
+    # --strict must fail non-zero when artifacts are missing
+    empty_artifacts = tmp_path / "missing_artifacts"
+    empty_artifacts.mkdir()
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(project_root / "scripts" / "ml" / "evaluate_models.py"),
+            "--artifacts-dir",
+            str(empty_artifacts),
+            "--data-dir",
+            str(data_dir),
+            "--strict",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode != 0
+    assert "Model validation gate failed" in proc.stderr

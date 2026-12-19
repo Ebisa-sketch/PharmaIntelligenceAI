@@ -3,6 +3,7 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 import hashlib
 import ipaddress
+import logging
 import re
 import threading
 import time
@@ -12,6 +13,8 @@ import bcrypt
 import jwt
 from jwt.exceptions import PyJWTError as JWTError
 from app.core.config import settings
+
+logger = logging.getLogger("pharmaintelligence.security")
 
 _REVOKED_LOCK = threading.Lock()
 _REVOKED_JTIS: Dict[str, float] = {}
@@ -65,23 +68,30 @@ def decode_jwt_token(
 
 
 def revoke_token(token: Optional[str], db: Optional[Any] = None) -> None:
-    """Decode JWT (ignoring expiry) and record its JTI as revoked in memory and optional DB."""
+    """
+    Decode JWT (ignoring expiry) and record its JTI as revoked in memory and persistent DB.
+    Raises RuntimeError if persistent DB revocation fails so multi-worker revocation cannot silently degrade.
+    """
     if not token:
         return
     try:
         payload = decode_jwt_token(token, verify_exp=False)
-        jti = payload.get("jti")
-        if not jti:
-            return
-        jti_str = str(jti)
-        exp = payload.get("exp")
-        exp_ts = float(exp) if exp is not None else time.time() + 86400.0
-        now_ts = time.time()
-        with _REVOKED_LOCK:
-            _prune_revoked_locked(now_ts)
-            _REVOKED_JTIS[jti_str] = exp_ts
-        if db is not None:
+    except JWTError:
+        return
+    jti = payload.get("jti")
+    if not jti:
+        return
+    jti_str = str(jti)
+    exp = payload.get("exp")
+    exp_ts = float(exp) if exp is not None else time.time() + 86400.0
+    now_ts = time.time()
+    with _REVOKED_LOCK:
+        _prune_revoked_locked(now_ts)
+        _REVOKED_JTIS[jti_str] = exp_ts
+    if db is not None:
+        try:
             from sqlalchemy import delete, select
+            from sqlalchemy.exc import IntegrityError
             from app.models.auth_persistence import RevokedToken
 
             now_dt = datetime.fromtimestamp(now_ts, tz=timezone.utc)
@@ -90,20 +100,31 @@ def revoke_token(token: Optional[str], db: Optional[Any] = None) -> None:
             existing = db.scalars(select(RevokedToken).where(RevokedToken.jti == jti_str)).first()
             if not existing:
                 db.add(RevokedToken(jti=jti_str, expires_at=exp_dt, revoked_at=now_dt))
-            db.commit()
-    except Exception:
-        if db is not None:
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                still_missing = (
+                    db.scalars(select(RevokedToken).where(RevokedToken.jti == jti_str)).first() is None
+                )
+                if still_missing:
+                    raise
+        except Exception as exc:
             try:
                 db.rollback()
             except Exception:
                 pass
-        return
+            logger.error("Failed to persist token revocation (error_type=%s)", type(exc).__name__)
+            raise RuntimeError("Failed to persist token revocation.") from exc
 
 
 def is_token_revoked(jti: Optional[str], db: Optional[Any] = None) -> bool:
-    """Return True if a token's JTI has been explicitly revoked in memory or persisted store."""
+    """
+    Return True if a token's JTI has been explicitly revoked in memory or persisted store.
+    Fails closed (returns True) if the persistent revocation check raises a database error.
+    """
     if not jti:
-        return False
+        return True
     jti_str = str(jti)
     now_ts = time.time()
     with _REVOKED_LOCK:
@@ -122,39 +143,51 @@ def is_token_revoked(jti: Optional[str], db: Optional[Any] = None) -> bool:
                     with _REVOKED_LOCK:
                         _REVOKED_JTIS[jti_str] = exp_ts
                     return True
-        except Exception:
-            return False
+        except Exception as exc:
+            logger.error("Token revocation check failed; failing closed (error_type=%s)", type(exc).__name__)
+            return True
     return False
 
 
 def revoke_user_sessions(user_id: int, db: Optional[Any] = None) -> None:
-    """Invalidate all tokens previously issued for user_id across memory and optional DB."""
+    """
+    Invalidate all tokens previously issued for user_id across memory and persistent DB.
+    Raises RuntimeError if persistent DB update fails.
+    """
     now_ts = time.time()
     uid = int(user_id)
     with _REVOKED_LOCK:
-        _USER_SESSION_CUTOFFS[uid] = now_ts
+        prev = _USER_SESSION_CUTOFFS.get(uid)
+        effective_ts = max(now_ts, prev) if prev is not None else now_ts
+        _USER_SESSION_CUTOFFS[uid] = effective_ts
     if db is not None:
         try:
             from app.models.auth_persistence import UserSessionRevocation
 
-            cutoff_dt = datetime.fromtimestamp(now_ts, tz=timezone.utc)
+            cutoff_dt = datetime.fromtimestamp(effective_ts, tz=timezone.utc)
             row = db.get(UserSessionRevocation, uid)
             if row is None:
                 db.add(UserSessionRevocation(user_id=uid, revoked_before=cutoff_dt))
             else:
-                row.revoked_before = cutoff_dt
+                existing_ts = _to_epoch(row.revoked_before)
+                row.revoked_before = datetime.fromtimestamp(max(effective_ts, existing_ts), tz=timezone.utc)
             db.commit()
-        except Exception:
+        except Exception as exc:
             try:
                 db.rollback()
             except Exception:
                 pass
+            logger.error("Failed to persist session invalidation (error_type=%s)", type(exc).__name__)
+            raise RuntimeError("Failed to persist session invalidation.") from exc
 
 
 def is_user_session_invalidated(
     user_id: int, issued_at: Any, db: Optional[Any] = None
 ) -> bool:
-    """Return True if token was issued before the user's last session invalidation cutoff."""
+    """
+    Return True if token was issued before the user's last session invalidation cutoff.
+    Fails closed (returns True) if the persistent session check raises a database error.
+    """
     if issued_at is None:
         return True
     uid = int(user_id)
@@ -171,8 +204,9 @@ def is_user_session_invalidated(
                     cutoff = db_cutoff
                     with _REVOKED_LOCK:
                         _USER_SESSION_CUTOFFS[uid] = db_cutoff
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.error("Session invalidation check failed; failing closed (error_type=%s)", type(exc).__name__)
+            return True
     if cutoff is None:
         return False
     return float(issued_at) < cutoff
@@ -224,8 +258,35 @@ def extract_client_ip(request: Optional[Any]) -> Optional[str]:
     return peer_host
 
 
+_REDIS_RECORD_LUA = """
+local current = redis.call('INCR', KEYS[1])
+if current == 1 then
+    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+local ttl = redis.call('TTL', KEYS[1])
+return {current, ttl}
+"""
+
+_REDIS_CHECK_LUA = """
+local raw = redis.call('GET', KEYS[1])
+local count = raw and tonumber(raw) or 0
+local limit = tonumber(ARGV[1])
+if count >= limit then
+    local ttl = redis.call('TTL', KEYS[1])
+    if ttl < 1 then ttl = tonumber(ARGV[2]) end
+    return {0, ttl}
+end
+return {1, 0}
+"""
+
+
 class AuthRateLimiter:
-    """Thread-safe sliding-window rate limiter with optional Redis backend for multi-worker setups."""
+    """
+    Thread-safe rate limiter backed by atomic Redis Lua scripts in multi-worker production.
+    - Production policy: fails closed (denies requests with retry_after=5) when Redis is unavailable
+      and REDIS_FAIL_CLOSED is True, rather than silently falling back to independent per-worker memory.
+    - Non-production (development/testing): falls back to thread-safe in-memory sliding window.
+    """
 
     def __init__(
         self,
@@ -239,14 +300,19 @@ class AuthRateLimiter:
         self.prefix = prefix
         self.enforce_in_testing = enforce_in_testing
         self._redis_client: Optional[Any] = None
-        self._redis_checked = False
+        self._next_redis_retry_ts: float = 0.0
+
+    def _is_production(self) -> bool:
+        return settings.ENVIRONMENT.lower() == "production"
 
     def _get_redis(self) -> Optional[Any]:
         if settings.ENVIRONMENT.lower() == "testing":
             return None
-        if self._redis_checked:
+        if self._redis_client is not None:
             return self._redis_client
-        self._redis_checked = True
+        now = time.time()
+        if now < self._next_redis_retry_ts:
+            return None
         redis_url = settings.REDIS_URL.strip() if settings.REDIS_URL else ""
         if not redis_url and settings.REDIS_HOST:
             redis_url = f"redis://{settings.REDIS_HOST}:{settings.REDIS_PORT}/0"
@@ -263,12 +329,28 @@ class AuthRateLimiter:
             )
             client.ping()
             self._redis_client = client
-        except Exception:
+            return client
+        except Exception as exc:
             self._redis_client = None
-        return self._redis_client
+            self._next_redis_retry_ts = now + 5.0
+            logger.warning(
+                "Redis unavailable for rate limiter '%s' (error_type=%s)",
+                self.prefix,
+                type(exc).__name__,
+            )
+            return None
+
+    def _handle_redis_outage_is_allowed(self) -> tuple[bool, int]:
+        if self._is_production() and settings.REDIS_FAIL_CLOSED:
+            logger.error(
+                "Production rate limiter '%s' failing closed because Redis is unavailable.",
+                self.prefix,
+            )
+            return False, 5
+        return True, 0
 
     def is_allowed(self, key: str, max_attempts: Optional[int] = None) -> tuple[bool, int]:
-        """Checks current attempt count without mutating state; returns (allowed, retry_after_sec)."""
+        """Checks current attempt count atomically; returns (allowed, retry_after_sec)."""
         if not settings.RATE_LIMIT_ENABLED:
             return True, 0
         if (
@@ -283,14 +365,20 @@ class AuthRateLimiter:
         if redis_client is not None:
             try:
                 rkey = f"pharma:{scoped_key}"
-                count_raw = redis_client.get(rkey)
-                count = int(count_raw) if count_raw is not None else 0
-                if count >= limit:
-                    ttl = int(redis_client.ttl(rkey) or self.window_seconds)
-                    return False, max(1, ttl)
-                return True, 0
-            except Exception:
-                pass
+                res = redis_client.eval(_REDIS_CHECK_LUA, 1, rkey, limit, self.window_seconds)
+                return bool(int(res[0])), max(0, int(res[1]))
+            except Exception as exc:
+                self._redis_client = None
+                self._next_redis_retry_ts = time.time() + 5.0
+                logger.warning(
+                    "Redis check failed for '%s' (error_type=%s)",
+                    self.prefix,
+                    type(exc).__name__,
+                )
+                if self._is_production():
+                    return self._handle_redis_outage_is_allowed()
+        elif self._is_production():
+            return self._handle_redis_outage_is_allowed()
 
         now = time.time()
         cutoff = now - self.window_seconds
@@ -309,13 +397,27 @@ class AuthRateLimiter:
         if redis_client is not None:
             try:
                 rkey = f"pharma:{scoped_key}"
-                pipe = redis_client.pipeline()
-                pipe.incr(rkey)
-                pipe.expire(rkey, self.window_seconds, nx=True)
-                pipe.execute()
+                redis_client.eval(_REDIS_RECORD_LUA, 1, rkey, self.window_seconds)
                 return
-            except Exception:
-                pass
+            except Exception as exc:
+                self._redis_client = None
+                self._next_redis_retry_ts = time.time() + 5.0
+                logger.warning(
+                    "Redis record_failure failed for '%s' (error_type=%s)",
+                    self.prefix,
+                    type(exc).__name__,
+                )
+                if self._is_production():
+                    if settings.REDIS_FAIL_CLOSED:
+                        raise RuntimeError("Rate limiter Redis backend unavailable.") from exc
+                    return
+        elif self._is_production():
+            if settings.REDIS_FAIL_CLOSED:
+                logger.error(
+                    "Production rate limiter '%s' cannot record failure: Redis unavailable.",
+                    self.prefix,
+                )
+            return
 
         now = time.time()
         cutoff = now - self.window_seconds
@@ -331,8 +433,14 @@ class AuthRateLimiter:
         if redis_client is not None:
             try:
                 redis_client.delete(f"pharma:{scoped_key}")
-            except Exception:
-                pass
+            except Exception as exc:
+                self._redis_client = None
+                self._next_redis_retry_ts = time.time() + 5.0
+                logger.warning(
+                    "Redis reset failed for '%s' (error_type=%s)",
+                    self.prefix,
+                    type(exc).__name__,
+                )
         with _RATE_LOCK:
             _ATTEMPT_WINDOWS.pop(scoped_key, None)
 

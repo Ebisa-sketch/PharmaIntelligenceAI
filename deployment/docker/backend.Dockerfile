@@ -51,10 +51,11 @@ WORKDIR /app/backend
 
 USER appuser
 
-# Train baseline ML artifacts inside the image so production runs dataset-backed models
+# Train and strictly validate baseline ML artifacts inside the image so failed validation blocks release
 RUN cd /app \
     && /opt/venv/bin/python /app/scripts/ml/prepare_training_data.py \
-    && /opt/venv/bin/python /app/scripts/ml/train_models.py --module all
+    && /opt/venv/bin/python /app/scripts/ml/train_models.py --module all \
+    && /opt/venv/bin/python /app/scripts/ml/evaluate_models.py --strict
 
 EXPOSE 8000
 

@@ -10,10 +10,33 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
+import platform
 import sys
 from typing import Any, Dict, List
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _runtime_versions() -> Dict[str, str]:
+    import numpy as np
+    import pandas as pd
+    import sklearn
+
+    return {
+        "python": platform.python_version(),
+        "numpy": np.__version__,
+        "pandas": pd.__version__,
+        "scikit_learn": sklearn.__version__,
+    }
 
 FORECAST_FEATURE_COLUMNS: List[str] = [
     "lag_1d",
@@ -79,10 +102,27 @@ def train_forecasting_model(data_dir: Path, output_dir: Path) -> Dict[str, Any]:
     wape = float(np.sum(np.abs(y_test - y_pred)) / max(1e-9, np.sum(np.abs(y_test))))
 
     joblib.dump(model, model_file)
+    data_sha256 = _sha256_file(dataset_path)
     meta = {
         "model_type": "HistGradientBoostingRegressor",
+        "model_version": "1.0.0",
         "dataset_path": str(dataset_path),
         "dataset_source": "External Community Pharmacy ATC Daily Series (2014-2019)",
+        "data_version": f"sha256:{data_sha256[:16]}",
+        "data_sha256": data_sha256,
+        "clinical_validation_status": "NOT_CLINICALLY_VALIDATED_BENCHMARK",
+        "advisory_notice": (
+            "Benchmark/research decision-support model; NOT clinically validated for autonomous use. "
+            "Requires prospective Ethiopian hospital validation and human pharmacist approval."
+        ),
+        "training_config": {
+            "max_iter": 200,
+            "max_leaf_nodes": 31,
+            "min_samples_leaf": 20,
+            "l2_regularization": 0.1,
+            "random_state": 42,
+            "runtime_versions": _runtime_versions(),
+        },
         "split_protocol": "80/20 Chronological Split",
         "features": FORECAST_FEATURE_COLUMNS,
         "n_samples": int(len(df)),
@@ -99,7 +139,7 @@ def train_forecasting_model(data_dir: Path, output_dir: Path) -> Dict[str, Any]:
     meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
     print(
-        f"[✓] Demand Forecasting model trained on {len(df)} real rows -> {model_file} "
+        f"[✓] Demand Forecasting model trained on {len(df)} benchmark rows -> {model_file} "
         f"(Holdout WAPE={wape:.1%}, RMSE={rmse:.2f}, MAE={mae:.2f})"
     )
     return meta
@@ -155,10 +195,27 @@ def train_stockout_model(data_dir: Path, output_dir: Path) -> Dict[str, Any]:
     }
 
     joblib.dump(clf, model_file)
+    data_sha256 = _sha256_file(dataset_path)
     meta = {
         "model_type": "RandomForestClassifier",
+        "model_version": "1.0.0",
         "dataset_path": str(dataset_path),
-        "dataset_source": "Ethiopian Multi-Facility Supply Chain Ledger (24-month cohort)",
+        "dataset_source": "Ethiopian Multi-Facility Supply Chain Ledger (synthetic/reconstructed cohort)",
+        "data_version": f"sha256:{data_sha256[:16]}",
+        "data_sha256": data_sha256,
+        "clinical_validation_status": "NOT_CLINICALLY_VALIDATED_SYNTHETIC",
+        "advisory_notice": (
+            "Synthetic/cohort decision-support model; NOT clinically validated for autonomous use. "
+            "Requires prospective Ethiopian hospital validation and human pharmacist approval."
+        ),
+        "training_config": {
+            "n_estimators": 150,
+            "max_depth": 6,
+            "min_samples_leaf": 5,
+            "class_weight": "balanced",
+            "random_state": 42,
+            "runtime_versions": _runtime_versions(),
+        },
         "split_protocol": "80/20 Chronological Split",
         "features": STOCKOUT_FEATURE_COLUMNS,
         "n_samples": int(len(df)),

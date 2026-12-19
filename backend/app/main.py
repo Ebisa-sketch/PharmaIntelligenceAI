@@ -40,10 +40,6 @@ async def lifespan(app: FastAPI):
     if settings.ENVIRONMENT.lower() == "production":
         if not is_healthy:
             logger.warning("Database not connected during production startup (%s).", msg)
-        elif settings.INITIAL_ADMIN_PASSWORD == "Admin123!Secure":
-            logger.warning(
-                "SECURITY WARNING: INITIAL_ADMIN_PASSWORD is still set to the default development password."
-            )
     elif is_healthy:
         try:
             Base.metadata.create_all(bind=engine)
@@ -146,7 +142,14 @@ async def add_security_headers(request, call_next):
                 headers={"Retry-After": str(retry_after)},
             )
         if settings.ENVIRONMENT.lower() != "testing":
-            api_rate_limiter.record_failure(f"api:{client_host}")
+            try:
+                api_rate_limiter.record_failure(f"api:{client_host}")
+            except RuntimeError:
+                return JSONResponse(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    content={"detail": "Rate limiting service temporarily unavailable. Please retry shortly."},
+                    headers={"Retry-After": "5"},
+                )
 
     response = await call_next(request)
     elapsed = max(0.0, time.perf_counter() - started)

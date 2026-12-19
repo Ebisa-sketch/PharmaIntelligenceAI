@@ -85,6 +85,7 @@ def evaluate_models(
         results["forecasting"] = {
             "model_path": str(forecasting_path),
             "dataset_path": str(forecast_data_path),
+            "clinical_validation_status": "NOT_CLINICALLY_VALIDATED_BENCHMARK",
             "holdout_samples": int(len(holdout)),
             "metrics": {
                 "rmse": round(rmse, 4),
@@ -120,6 +121,7 @@ def evaluate_models(
         results["stockout_classifier"] = {
             "model_path": str(stockout_path),
             "dataset_path": str(stockout_data_path),
+            "clinical_validation_status": "NOT_CLINICALLY_VALIDATED_SYNTHETIC",
             "holdout_samples": int(len(holdout)),
             "metrics": {
                 "precision": round(precision, 4),
@@ -154,9 +156,27 @@ def main() -> None:
         type=Path,
         default=Path("research/results/forecasting/evaluation_summary.json"),
     )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit non-zero if any required model artifact is missing or fails validation thresholds.",
+    )
     args = parser.parse_args()
 
-    evaluate_models(args.artifacts_dir, args.data_dir, args.output)
+    results = evaluate_models(args.artifacts_dir, args.data_dir, args.output)
+    if args.strict:
+        required_models = ("forecasting", "stockout_classifier")
+        failures = [
+            name
+            for name in required_models
+            if name not in results or results[name].get("status") != "PASS"
+        ]
+        if failures:
+            print(
+                f"[!] Model validation gate failed for: {', '.join(failures)}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
 
 
 if __name__ == "__main__":

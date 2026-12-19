@@ -80,6 +80,8 @@ def main() -> None:
     from app.database.connection import SessionLocal, engine
     import app.models  # noqa: F401
 
+    settings.validate_production_security()
+
     inspector = inspect(engine)
     existing_tables = set(inspector.get_table_names())
     required_tables = {"roles", "facilities", "users"}
