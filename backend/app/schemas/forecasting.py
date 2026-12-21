@@ -36,6 +36,8 @@ class ForecastResponse(BaseModel):
     metrics: Optional[Dict[str, float]] = None
     explanation: Optional[str] = None
     series: Optional[List[ForecastPoint]] = None
+    data_insufficient: bool = False
+    data_warning: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -75,6 +77,8 @@ class ExpiryRiskResponse(BaseModel):
     monthly_consumption_rate: float
     recommended_action: str
     explanation: Optional[str] = None
+    data_insufficient: bool = False
+    data_warning: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -87,3 +91,5 @@ class ModelComparisonResponse(BaseModel):
     cv2: float
     recommended_model: str
     models_evaluated: Dict[str, Dict[str, float]]
+    data_insufficient: bool = False
+    data_warning: Optional[str] = None

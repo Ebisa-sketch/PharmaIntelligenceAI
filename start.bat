@@ -22,8 +22,12 @@ if not exist "%ROOT_DIR%.venv\Scripts\python.exe" (
 
 echo [*] Checking Database Initialization...
 if not exist "%ROOT_DIR%pharmaintelligence_dev.db" (
-    echo [*] Initializing SQLite database schemas...
-    "%ROOT_DIR%.venv\Scripts\python.exe" -c "import sys; sys.path.insert(0, 'backend'); from app.database.connection import engine; from app.database.base import Base; import app.models; Base.metadata.create_all(bind=engine); print('Database initialized successfully.')"
+    echo [*] Initializing SQLite database schemas via Alembic...
+    cd /d "%ROOT_DIR%backend"
+    "%ROOT_DIR%.venv\Scripts\alembic.exe" upgrade head
+    "%ROOT_DIR%.venv\Scripts\python.exe" -m app.database.bootstrap
+    cd /d "%ROOT_DIR%"
+    echo Database initialized successfully.
 )
 
 echo [*] Launching FastAPI Backend on http://localhost:8000 ...

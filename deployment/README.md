@@ -39,7 +39,7 @@ This directory contains containerization profiles, reverse-proxy definitions, en
    ```powershell
    docker compose exec backend python /app/scripts/database/seed_database.py
    ```
-   *(Note: When `ENVIRONMENT=production`, terminate TLS/HTTPS in front of Nginx—e.g., Caddy, Cloudflare, or Certbot—so `Secure` HttpOnly refresh cookies and `https://` CORS policies operate cleanly. For HTTP-only local/LAN Docker testing, set `ENVIRONMENT=development` in `.env`.)*
+   *(Note: `deployment/nginx/default.conf` serves HTTP on port 80 for local/LAN testing or when an external load balancer/CDN such as Caddy or Cloudflare terminates TLS. For direct Nginx TLS termination in production, mount your PEM certificates at `/etc/nginx/certs/fullchain.pem` and `/etc/nginx/certs/privkey.pem`, mount `./deployment/nginx/tls.conf:/etc/nginx/conf.d/default.conf:ro`, and expose port `443:443` in `docker-compose.yml` so HTTP redirects to HTTPS with HSTS and `X-Forwarded-Proto https`.)*
 
 ## Option 2: Cloud PaaS (Render / Railway + Vercel)
 

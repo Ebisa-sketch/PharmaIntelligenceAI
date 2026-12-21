@@ -131,25 +131,16 @@ async def add_security_headers(request, call_next):
     global _HTTP_REQUESTS_TOTAL, _HTTP_ERRORS_5XX_TOTAL, _HTTP_LATENCY_SECONDS_SUM
     started = time.perf_counter()
 
-    # Enforce per-IP sliding-window rate limit on API routes (NFR-01.4)
+    # Enforce atomic per-IP sliding-window rate limit on API routes (NFR-01.4)
     if request.url.path.startswith(settings.API_V1_STR) and not request.url.path.startswith(f"{settings.API_V1_STR}/health"):
         client_host = extract_client_ip(request) or "local"
-        allowed, retry_after = api_rate_limiter.is_allowed(f"api:{client_host}")
+        allowed, retry_after = api_rate_limiter.check_and_consume(f"api:{client_host}")
         if not allowed:
             return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                content={"detail": "Rate limit exceeded. Please retry shortly."},
+                content={"detail": "Rate limit exceeded or rate limiter unavailable. Please retry shortly."},
                 headers={"Retry-After": str(retry_after)},
             )
-        if settings.ENVIRONMENT.lower() != "testing":
-            try:
-                api_rate_limiter.record_failure(f"api:{client_host}")
-            except RuntimeError:
-                return JSONResponse(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    content={"detail": "Rate limiting service temporarily unavailable. Please retry shortly."},
-                    headers={"Retry-After": "5"},
-                )
 
     response = await call_next(request)
     elapsed = max(0.0, time.perf_counter() - started)

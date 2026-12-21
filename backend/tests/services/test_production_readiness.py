@@ -858,3 +858,232 @@ def test_ml_artifact_provenance_and_strict_validation_gate(tmp_path):
     )
     assert proc.returncode != 0
     assert "Model validation gate failed" in proc.stderr
+
+
+def test_stockout_features_no_same_step_leakage_and_single_class_auc_invalid(tmp_path):
+    import subprocess
+    import sys
+    from pathlib import Path
+    import pandas as pd
+    from scripts.ml.prepare_training_data import build_stockout_features
+    from scripts.ml.train_models import train_forecasting_model, train_stockout_model
+
+    project_root = Path(__file__).resolve().parent.parent.parent.parent
+    raw_dir = tmp_path / "raw"
+    synth_dir = tmp_path / "synth"
+    raw_dir.mkdir()
+    synth_dir.mkdir()
+
+    # Three periods for one facility/medicine: t=0, t=1 healthy (dsr_days > 0), t=2 stocked out
+    df = pd.DataFrame(
+        [
+            {
+                "facility_code": "FAC-001",
+                "medicine_code": "MED-001",
+                "transaction_type": "ISSUE",
+                "quantity": 10.0,
+                "transaction_date": "2025-01-10",
+                "notes": "",
+            },
+            {
+                "facility_code": "FAC-001",
+                "medicine_code": "MED-001",
+                "transaction_type": "ISSUE",
+                "quantity": 10.0,
+                "transaction_date": "2025-02-10",
+                "notes": "",
+            },
+            {
+                "facility_code": "FAC-001",
+                "medicine_code": "MED-001",
+                "transaction_type": "ISSUE",
+                "quantity": 80.0,
+                "transaction_date": "2025-03-10",
+                "notes": "STOCKOUT_EVENT (3 days)",
+            },
+        ]
+    )
+    df.to_csv(raw_dir / "sample_transactions.csv", index=False)
+
+    out_csv = tmp_path / "processed" / "stockout_features.csv"
+    _, result_df = build_stockout_features(
+        raw_dir=raw_dir,
+        synthetic_dir=synth_dir,
+        interim_path=tmp_path / "interim.csv",
+        output_path=out_csv,
+    )
+    assert len(result_df) == 1
+    row = result_df.iloc[0]
+    # Features are from t=0 (pre-stockout: dsr_days > 0), label is future t=1 stockout (1)
+    assert float(row["dsr_days"]) > 0.0
+    assert int(row["is_stockout"]) == 1
+
+    # Single-class holdout must produce roc_auc=None, status=INVALID_SINGLE_CLASS, and fail --strict
+    sc_dir = tmp_path / "single_class_data"
+    sc_dir.mkdir()
+    # Reuse real forecasting features so evaluate_models can load forecasting artifacts cleanly
+    from scripts.ml.prepare_training_data import build_forecasting_features
+    build_forecasting_features(
+        salesdaily_path=project_root / "data" / "external" / "pharma_sales" / "salesdaily.csv",
+        output_path=sc_dir / "forecasting_features.csv",
+    )
+    # 10 rows: first 8 have both classes for training, last 2 (holdout) have only class 0
+    rows = []
+    for i in range(10):
+        is_so = 1 if (i < 8 and i % 2 == 1) else 0
+        rows.append(
+            {
+                "transaction_date": f"2025-{i+1:02d}-01",
+                "facility_code": "FAC-001",
+                "medicine_code": "MED-001",
+                "dsr_lead_ratio": 0.2 if is_so else 1.8,
+                "safety_buffer_ratio": -0.5 if is_so else 1.0,
+                "dsr_days": 4.0 if is_so else 45.0,
+                "p90_mean_ratio": 1.6 if is_so else 1.1,
+                "demand_cv": 0.5 if is_so else 0.15,
+                "hist_stockout_rate": 0.2 if is_so else 0.0,
+                "is_stockout": is_so,
+            }
+        )
+    pd.DataFrame(rows).to_csv(sc_dir / "stockout_features.csv", index=False)
+
+    artifacts_dir = tmp_path / "sc_artifacts"
+    train_forecasting_model(sc_dir, artifacts_dir / "forecasting")
+    s_meta = train_stockout_model(sc_dir, artifacts_dir / "stockout")
+    assert s_meta["holdout_metrics"]["roc_auc"] is None
+    assert s_meta["status"] == "INVALID_SINGLE_CLASS"
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(project_root / "scripts" / "ml" / "evaluate_models.py"),
+            "--artifacts-dir",
+            str(artifacts_dir),
+            "--data-dir",
+            str(sc_dir),
+            "--strict",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode != 0
+
+
+def test_forecasting_and_expiry_flag_insufficient_data():
+    from datetime import date, timedelta
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.database.base import Base
+    import app.models  # noqa: F401
+    from app.models.facility import Facility
+    from app.models.medicine import Medicine
+    from app.models.batch import Batch
+    from app.services.forecasting_service import ForecastingService
+    from app.services.expiry_service import ExpiryService
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    try:
+        fac = Facility(code="TH-01", name="Test Hospital", facility_type="Hospital", region="Oromia")
+        med = Medicine(
+            code="MED-PARA",
+            name="Paracetamol",
+            category="Analgesic",
+            dosage_form="Tablet",
+            strength="500mg",
+            unit_of_measure="Tablet",
+        )
+        db.add_all([fac, med])
+        db.flush()
+        batch = Batch(
+            facility_id=fac.id,
+            medicine_id=med.id,
+            batch_number="B-001",
+            quantity_initial=100.0,
+            quantity_remaining=100.0,
+            expiry_date=date.today() + timedelta(days=45),
+            unit_cost_etb=2.0,
+            status="Active",
+        )
+        db.add(batch)
+        db.commit()
+
+        f_resp = ForecastingService(db).generate_forecast(fac.id, med.id, horizon_days=90)
+        assert f_resp.data_insufficient is True
+        assert f_resp.data_warning is not None
+        assert f_resp.forecast_value == 0.0
+
+        e_resp = ExpiryService(db).evaluate_expiry_risks(fac.id)
+        assert len(e_resp) == 1
+        assert e_resp[0].data_insufficient is True
+        assert e_resp[0].data_warning is not None
+        assert e_resp[0].monthly_consumption_rate == 0.0
+    finally:
+        db.close()
+
+
+def test_explainability_reports_perturbation_method():
+    import numpy as np
+    from ml.explainability.shap.tree_attribution import TreeAttributionExplainer
+
+    class _LinearDummyModel:
+        def predict_proba(self, X):
+            scores = np.clip(0.2 + 0.1 * X[:, 0] - 0.05 * X[:, 1], 0.01, 0.99)
+            return np.column_stack([1.0 - scores, scores])
+
+    explainer = TreeAttributionExplainer(
+        model=_LinearDummyModel(),
+        background_X=np.array([[10.0, 20.0]]),
+        feature_names=["days_of_supply", "safety_stock"],
+    )
+    res = explainer.explain_instance(np.array([2.0, 5.0]))
+    assert res["method"] == "leave_one_feature_out_baseline_perturbation"
+    assert len(res["attributions"]) == 2
+
+
+def test_atomic_check_and_consume_redis_lua(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    from app.core.config import settings
+    from app.core.security import AuthRateLimiter, _REDIS_CHECK_AND_CONSUME_LUA
+
+    class _AtomicFakeRedis:
+        def __init__(self):
+            self._lock = threading.Lock()
+            self._counts = {}
+
+        def eval(self, script, numkeys, key, max_attempts, window_seconds):
+            assert script == _REDIS_CHECK_AND_CONSUME_LUA
+            with self._lock:
+                cur = self._counts.get(key, 0) + 1
+                self._counts[key] = cur
+                allowed = 1 if cur <= int(max_attempts) else 0
+                return [allowed, int(window_seconds) if not allowed else 0]
+
+    fake_redis = _AtomicFakeRedis()
+    limiter = AuthRateLimiter(max_attempts=5, window_seconds=60, enforce_in_testing=True)
+    monkeypatch.setattr(limiter, "_get_redis", lambda: fake_redis)
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(lambda _: limiter.check_and_consume("concurrent-client"), range(12)))
+
+    allowed_count = sum(1 for allowed, _ in results if allowed)
+    blocked_count = sum(1 for allowed, _ in results if not allowed)
+    assert allowed_count == 5
+    assert blocked_count == 7
+
+    # Production Redis outage must fail closed on check_and_consume
+    class _BrokenRedis:
+        def eval(self, *args, **kwargs):
+            raise ConnectionError("redis down")
+
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "REDIS_FAIL_CLOSED", True)
+    prod_limiter = AuthRateLimiter(max_attempts=5, window_seconds=60, enforce_in_testing=True)
+    monkeypatch.setattr(prod_limiter, "_get_redis", lambda: _BrokenRedis())
+    allowed, retry = prod_limiter.check_and_consume("prod-client")
+    assert allowed is False
+    assert retry == 5

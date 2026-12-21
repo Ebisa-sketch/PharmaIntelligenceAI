@@ -38,23 +38,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
 
   useEffect(() => {
-    const storedToken = getStoredToken();
-    const storedUser = getStoredUser();
+    let active = true;
+    async function restoreSession() {
+      const storedToken = getStoredToken();
+      const storedUser = getStoredUser();
 
-    if (storedToken && storedUser) {
-      // Never retain offline demo tokens in production builds
-      if (process.env.NEXT_PUBLIC_APP_ENV === 'production' && isOfflineDemoToken(storedToken)) {
+      if (!storedToken || !storedUser) {
         removeStoredToken();
-        setIsLoading(false);
+        if (active) setIsLoading(false);
         return;
       }
-      setToken(storedToken);
-      setUser(storedUser);
-      setIsLoading(false);
-    } else {
-      removeStoredToken();
-      setIsLoading(false);
+
+      if (process.env.NEXT_PUBLIC_APP_ENV === 'production' && isOfflineDemoToken(storedToken)) {
+        removeStoredToken();
+        if (active) setIsLoading(false);
+        return;
+      }
+
+      try {
+        const verifiedUser = await authApi.getCurrentUser();
+        if (!active) return;
+        setToken(getStoredToken() || storedToken);
+        setUser(verifiedUser);
+      } catch {
+        removeStoredToken();
+        if (!active) return;
+        setToken(null);
+        setUser(null);
+      } finally {
+        if (active) setIsLoading(false);
+      }
     }
+
+    restoreSession();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const login = async (email: string, pass: string): Promise<LoginResponse> => {

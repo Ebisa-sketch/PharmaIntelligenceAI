@@ -279,6 +279,23 @@ end
 return {1, 0}
 """
 
+_REDIS_CHECK_AND_CONSUME_LUA = """
+local raw = redis.call('GET', KEYS[1])
+local count = raw and tonumber(raw) or 0
+local limit = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])
+if count >= limit then
+    local ttl = redis.call('TTL', KEYS[1])
+    if ttl < 1 then ttl = window end
+    return {0, ttl}
+end
+local updated = redis.call('INCR', KEYS[1])
+if updated == 1 then
+    redis.call('EXPIRE', KEYS[1], window)
+end
+return {1, 0}
+"""
+
 
 class AuthRateLimiter:
     """
@@ -426,6 +443,51 @@ class AuthRateLimiter:
             while q and q[0] <= cutoff:
                 q.popleft()
             q.append(now)
+
+    def check_and_consume(self, key: str, max_attempts: Optional[int] = None) -> tuple[bool, int]:
+        """Atomically checks allowance and consumes 1 token if permitted."""
+        if not settings.RATE_LIMIT_ENABLED:
+            return True, 0
+        if (
+            settings.ENVIRONMENT.lower() == "testing"
+            and max_attempts is None
+            and not self.enforce_in_testing
+        ):
+            return True, 0
+        limit = max_attempts or self.max_attempts
+        scoped_key = f"{self.prefix}:{key}"
+        redis_client = self._get_redis()
+        if redis_client is not None:
+            try:
+                rkey = f"pharma:{scoped_key}"
+                res = redis_client.eval(
+                    _REDIS_CHECK_AND_CONSUME_LUA, 1, rkey, limit, self.window_seconds
+                )
+                return bool(int(res[0])), max(0, int(res[1]))
+            except Exception as exc:
+                self._redis_client = None
+                self._next_redis_retry_ts = time.time() + 5.0
+                logger.warning(
+                    "Redis check_and_consume failed for '%s' (error_type=%s)",
+                    self.prefix,
+                    type(exc).__name__,
+                )
+                if self._is_production():
+                    return self._handle_redis_outage_is_allowed()
+        elif self._is_production():
+            return self._handle_redis_outage_is_allowed()
+
+        now = time.time()
+        cutoff = now - self.window_seconds
+        with _RATE_LOCK:
+            q = _ATTEMPT_WINDOWS[scoped_key]
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if len(q) >= limit:
+                retry_after = max(1, int(q[0] + self.window_seconds - now))
+                return False, retry_after
+            q.append(now)
+            return True, 0
 
     def reset(self, key: str) -> None:
         scoped_key = f"{self.prefix}:{key}"

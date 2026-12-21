@@ -25,12 +25,11 @@ class ForecastingService:
 
     def _get_historical_monthly_consumption(
         self, facility_id: int, medicine_id: int, months: int = 24
-    ) -> List[float]:
+    ) -> tuple[List[float], bool, Optional[str]]:
         """
         Extracts monthly dispensed consumption series from inventory_transactions.
-        If transactions are sparse, falls back to inventory.average_monthly_consumption.
+        Flags insufficient data explicitly instead of inventing synthetic consumption histories.
         """
-        # Fetch DISPENSATION and ISSUE transactions
         txs = (
             self.db.query(InventoryTransaction)
             .filter(
@@ -50,27 +49,38 @@ class ForecastingService:
             )
             .first()
         )
-        base_amc = inventory.average_monthly_consumption if (inventory and inventory.average_monthly_consumption > 0) else 100.0
+        recorded_amc = (
+            float(inventory.average_monthly_consumption)
+            if (inventory and inventory.average_monthly_consumption and inventory.average_monthly_consumption > 0)
+            else 0.0
+        )
 
         if len(txs) < 3:
-            # Generate representative 12-month series based on AMC with mild natural variation
-            return [
-                round(max(5.0, base_amc * (1.0 + 0.15 * ((m % 5) - 2))), 1)
-                for m in range(12)
-            ]
+            if recorded_amc > 0.0:
+                return (
+                    [round(recorded_amc, 2)],
+                    True,
+                    "Data Insufficient: fewer than 3 dispensation transactions recorded; using stored average monthly consumption.",
+                )
+            return (
+                [0.0],
+                True,
+                "Data Insufficient: no dispensation transactions or positive average monthly consumption recorded.",
+            )
 
-        # Aggregate by month
         monthly_map: Dict[str, float] = {}
         for tx in txs:
             month_key = tx.transaction_date.strftime("%Y-%m")
-            monthly_map[month_key] = monthly_map.get(month_key, 0.0) + tx.quantity
+            monthly_map[month_key] = monthly_map.get(month_key, 0.0) + float(tx.quantity or 0.0)
 
-        series = list(monthly_map.values())
+        series = list(monthly_map.values())[-months:]
         if len(series) < 6:
-            # Pad with historical mean if series is very short
-            series = [round(base_amc, 1)] * (6 - len(series)) + series
-
-        return series[-months:]
+            return (
+                series,
+                True,
+                f"Limited history: only {len(series)} monthly periods recorded (recommended >= 6 months).",
+            )
+        return series, False, None
 
     def generate_forecast(
         self,
@@ -98,7 +108,9 @@ class ForecastingService:
             raise EntityNotFoundException(f"Medicine ID {medicine_id} not found.")
 
         # 1. Historical Data Extraction
-        raw_series = self._get_historical_monthly_consumption(facility_id, medicine_id)
+        raw_series, data_insufficient, data_warning = self._get_historical_monthly_consumption(
+            facility_id, medicine_id
+        )
 
         # 2. De-censoring Transformation
         formatted_input = [{"observed_consumption": val, "stockout_days": 0} for val in raw_series]
@@ -114,15 +126,14 @@ class ForecastingService:
         )
 
         today = date.today()
-        daily_rate = (forecast_result["cumulative_forecast"] / horizon_days) if horizon_days > 0 else 1.0
+        daily_rate = (forecast_result["cumulative_forecast"] / horizon_days) if horizon_days > 0 else 0.0
 
         # Build day-by-day series points with confidence intervals
         series_points: List[ForecastPoint] = []
         for i in range(1, horizon_days + 1):
             pt_date = today + timedelta(days=i)
-            # Add day-of-week slight variation
             dow_factor = 1.0 + (0.08 * ((i % 7) - 3) / 3)
-            pred_pt = round(max(0.1, daily_rate * dow_factor), 2)
+            pred_pt = round(max(0.0, daily_rate * dow_factor), 2)
             unc = forecast_result["uncertainty_score"]
             ci_lower = round(max(0.0, pred_pt * (1.0 - unc)), 2)
             ci_upper = round(pred_pt * (1.0 + unc), 2)
@@ -189,13 +200,17 @@ class ForecastingService:
             adi=forecast_result["adi"],
             cv2=forecast_result["cv2"],
             metrics=forecast_result["metrics"],
-            explanation=xai["summary"],
+            explanation=f"{data_warning} {xai['summary']}" if data_warning else xai["summary"],
             series=series_points,
+            data_insufficient=data_insufficient,
+            data_warning=data_warning,
         )
 
     def compare_models(self, facility_id: int, medicine_id: int) -> ModelComparisonResponse:
         """Evaluates and compares candidate forecasting models on historical data."""
-        series = self._get_historical_monthly_consumption(facility_id, medicine_id)
+        series, data_insufficient, data_warning = self._get_historical_monthly_consumption(
+            facility_id, medicine_id
+        )
         classification = SyntetosBoylanClassifier.classify(series)
 
         models_evaluated = {}
@@ -211,6 +226,8 @@ class ForecastingService:
             cv2=classification["cv2"],
             recommended_model=classification["recommended_model"],
             models_evaluated=models_evaluated,
+            data_insufficient=data_insufficient,
+            data_warning=data_warning,
         )
 
     def get_decensoring_analysis(self, facility_id: int, medicine_id: int) -> Dict[str, Any]:
@@ -222,7 +239,9 @@ class ForecastingService:
         if not medicine:
             raise EntityNotFoundException(f"Medicine ID {medicine_id} not found.")
 
-        raw_series = self._get_historical_monthly_consumption(facility_id, medicine_id, months=12)
+        raw_series, data_insufficient, data_warning = self._get_historical_monthly_consumption(
+            facility_id, medicine_id, months=12
+        )
         formatted_input = [
             {
                 "observed_consumption": val,
@@ -237,5 +256,7 @@ class ForecastingService:
             "medicine_id": medicine_id,
             "medicine_name": medicine.name,
             "periods_analyzed": len(transformed),
+            "data_insufficient": data_insufficient,
+            "data_warning": data_warning,
             "series": transformed,
         }

@@ -55,7 +55,7 @@ USER appuser
 RUN cd /app \
     && /opt/venv/bin/python /app/scripts/ml/prepare_training_data.py \
     && /opt/venv/bin/python /app/scripts/ml/train_models.py --module all \
-    && /opt/venv/bin/python /app/scripts/ml/evaluate_models.py --strict
+    && /opt/venv/bin/python /app/scripts/ml/evaluate_models.py --output /app/models/artifacts/evaluation_summary.json --strict
 
 EXPOSE 8000
 

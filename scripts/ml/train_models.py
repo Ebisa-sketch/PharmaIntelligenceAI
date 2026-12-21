@@ -184,13 +184,14 @@ def train_stockout_model(data_dir: Path, output_dir: Path) -> Dict[str, Any]:
 
     y_pred = clf.predict(X_test)
     y_prob = clf.predict_proba(X_test)[:, 1]
-    roc_auc = float(roc_auc_score(y_test, y_prob)) if len(set(y_test)) > 1 else 1.0
+    has_two_classes = len(set(y_test)) > 1
+    roc_auc = round(float(roc_auc_score(y_test, y_prob)), 4) if has_two_classes else None
 
     metrics = {
         "precision": round(float(precision_score(y_test, y_pred, zero_division=0)), 4),
         "recall": round(float(recall_score(y_test, y_pred, zero_division=0)), 4),
         "f1_score": round(float(f1_score(y_test, y_pred, zero_division=0)), 4),
-        "roc_auc": round(roc_auc, 4),
+        "roc_auc": roc_auc,
         "brier_score": round(float(brier_score_loss(y_test, y_prob)), 4),
     }
 
@@ -216,7 +217,7 @@ def train_stockout_model(data_dir: Path, output_dir: Path) -> Dict[str, Any]:
             "random_state": 42,
             "runtime_versions": _runtime_versions(),
         },
-        "split_protocol": "80/20 Chronological Split",
+        "split_protocol": "80/20 Chronological Split (Future t+1 Stockout Horizon)",
         "features": STOCKOUT_FEATURE_COLUMNS,
         "n_samples": int(len(df)),
         "train_samples": int(len(X_train)),
@@ -224,13 +225,14 @@ def train_stockout_model(data_dir: Path, output_dir: Path) -> Dict[str, Any]:
         "positive_rate": round(float(y.mean()), 4),
         "holdout_metrics": metrics,
         "trained_at_utc": datetime.now(timezone.utc).isoformat(),
-        "status": "trained",
+        "status": "trained" if has_two_classes else "INVALID_SINGLE_CLASS",
     }
     meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
+    auc_display = f"{roc_auc:.3f}" if roc_auc is not None else "INVALID (single class)"
     print(
         f"[✓] Stockout Risk Classifier trained on {len(df)} facility-month rows -> {model_file} "
-        f"(ROC-AUC={metrics['roc_auc']:.3f}, F1={metrics['f1_score']:.3f}, Brier={metrics['brier_score']:.3f})"
+        f"(ROC-AUC={auc_display}, F1={metrics['f1_score']:.3f}, Brier={metrics['brier_score']:.3f})"
     )
     return meta
 

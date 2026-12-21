@@ -70,8 +70,15 @@ class ExpiryService:
                 )
                 .first()
             )
-            monthly_rate = inv.average_monthly_consumption if (inv and inv.average_monthly_consumption > 0) else 15.0
+            has_recorded_velocity = bool(inv and inv.average_monthly_consumption and inv.average_monthly_consumption > 0)
+            monthly_rate = float(inv.average_monthly_consumption) if has_recorded_velocity else 0.0
             daily_rate = monthly_rate / 30.0
+            data_insufficient = not has_recorded_velocity
+            data_warning = (
+                "Data Insufficient: no positive monthly consumption velocity recorded; projecting 0.0 units/month until dispensations are logged."
+                if data_insufficient
+                else None
+            )
 
             # Convert ORM batches to dict format for simulation
             batch_dicts = [
@@ -118,7 +125,13 @@ class ExpiryService:
                     risk_level=sim_item["risk_level"],
                     monthly_consumption_rate=sim_item["monthly_consumption_rate"],
                     recommended_action=sim_item["recommended_action"],
-                    explanation=xai["plain_language_summary"],
+                    explanation=(
+                        f"{data_warning} {xai['plain_language_summary']}"
+                        if data_warning
+                        else xai["plain_language_summary"]
+                    ),
+                    data_insufficient=data_insufficient,
+                    data_warning=data_warning,
                 )
                 results.append(response_item)
 

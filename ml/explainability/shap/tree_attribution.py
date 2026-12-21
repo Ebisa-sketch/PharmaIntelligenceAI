@@ -7,7 +7,10 @@ import numpy as np
 
 
 class TreeAttributionExplainer:
-    """Computes local baseline-referenced feature attributions for sklearn tree/ensemble estimators."""
+    """
+    Computes local baseline-referenced leave-one-feature-out perturbation attributions
+    for tree/ensemble estimators (normalized to match exact model output delta).
+    """
 
     def __init__(self, model: Any, background_X: np.ndarray, feature_names: Sequence[str]):
         self.model = model
@@ -49,6 +52,7 @@ class TreeAttributionExplainer:
         ]
         attributions.sort(key=lambda item: abs(item["contribution"]), reverse=True)
         return {
+            "method": "leave_one_feature_out_baseline_perturbation",
             "baseline_score": round(base_pred, 4),
             "predicted_score": round(full_pred, 4),
             "attributions": attributions,

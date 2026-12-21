@@ -316,6 +316,7 @@ def build_stockout_features(
 
         demand_history: List[float] = []
         stockout_history: List[int] = []
+        group_snapshots: List[Dict[str, object]] = []
 
         for _, tx in grp.iterrows():
             tx_type = str(tx["transaction_type"]).upper()
@@ -353,42 +354,52 @@ def build_stockout_features(
                     else 0.0
                 )
 
-                # Label: closing stock exhausted, below lead-time cover, or breached safety threshold
-                is_stockout = int(
-                    stockout_days > 0
-                    or running_stock <= safety_stock
-                    or dsr < running_lead_time
-                )
+                # Record current-period stockout event strictly AFTER computing pre-outcome features
+                current_stockout_event = int(stockout_days > 0 or running_stock <= 0.0)
                 stockout_history.append(1 if stockout_days > 0 else 0)
 
                 if hist_len >= 2:
                     tx_date = pd.Timestamp(tx["transaction_date"]).strftime("%Y-%m-%d")
-                    interim_rows.append(
+                    group_snapshots.append(
                         {
-                            "transaction_date": tx_date,
-                            "facility_code": fac_code,
-                            "medicine_code": med_code,
-                            "pre_tx_stock": round(pre_tx_stock, 2),
-                            "post_tx_stock": round(running_stock, 2),
-                            "dispensed_qty": round(qty, 2),
-                            "lead_time_days": round(running_lead_time, 1),
-                            "stockout_days": int(stockout_days),
+                            "interim": {
+                                "transaction_date": tx_date,
+                                "facility_code": fac_code,
+                                "medicine_code": med_code,
+                                "pre_tx_stock": round(pre_tx_stock, 2),
+                                "post_tx_stock": round(running_stock, 2),
+                                "dispensed_qty": round(qty, 2),
+                                "lead_time_days": round(running_lead_time, 1),
+                                "stockout_days": int(stockout_days),
+                            },
+                            "features": {
+                                "transaction_date": tx_date,
+                                "facility_code": fac_code,
+                                "medicine_code": med_code,
+                                "dsr_lead_ratio": round(dsr_lead_ratio, 4),
+                                "safety_buffer_ratio": round(safety_buffer_ratio, 4),
+                                "dsr_days": round(dsr, 2),
+                                "p90_mean_ratio": round(p90_mean_ratio, 4),
+                                "demand_cv": round(demand_cv, 4),
+                                "hist_stockout_rate": round(hist_stockout_rate, 4),
+                            },
+                            "current_stockout_event": current_stockout_event,
+                            "post_tx_stock": running_stock,
                         }
                     )
-                    feature_rows.append(
-                        {
-                            "transaction_date": tx_date,
-                            "facility_code": fac_code,
-                            "medicine_code": med_code,
-                            "dsr_lead_ratio": round(dsr_lead_ratio, 4),
-                            "safety_buffer_ratio": round(safety_buffer_ratio, 4),
-                            "dsr_days": round(dsr, 2),
-                            "p90_mean_ratio": round(p90_mean_ratio, 4),
-                            "demand_cv": round(demand_cv, 4),
-                            "hist_stockout_rate": round(hist_stockout_rate, 4),
-                            "is_stockout": is_stockout,
-                        }
-                    )
+
+        # Pair features at period t with FUTURE stockout outcome at period t+1 (eliminates same-step target leakage)
+        for idx in range(len(group_snapshots) - 1):
+            snap = group_snapshots[idx]
+            next_snap = group_snapshots[idx + 1]
+            future_stockout = int(
+                bool(next_snap["current_stockout_event"])
+                or float(next_snap["post_tx_stock"]) <= safety_stock
+            )
+            interim_rows.append(snap["interim"])  # type: ignore[arg-type]
+            feat_row = dict(snap["features"])  # type: ignore[arg-type]
+            feat_row["is_stockout"] = future_stockout
+            feature_rows.append(feat_row)
 
     if interim_rows:
         interim_df = pd.DataFrame(interim_rows).sort_values("transaction_date").reset_index(drop=True)

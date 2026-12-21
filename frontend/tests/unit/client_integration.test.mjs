@@ -162,3 +162,13 @@ test('Frontend Inventory & Import Contract: positive transaction quantities and 
   assert.match(importPage, /importTransactions/);
 });
 
+test('Frontend AuthContext: validates stored session against /auth/me on mount', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const authSource = readFileSync(resolve(process.cwd(), 'src/context/AuthContext.tsx'), 'utf8');
+  assert.match(authSource, /authApi\.getCurrentUser\(\)/);
+  assert.match(authSource, /removeStoredToken\(\)/);
+  assert.match(authSource, /isOfflineDemoToken\(/);
+});
+
+

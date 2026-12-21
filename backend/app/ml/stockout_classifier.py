@@ -199,21 +199,22 @@ class StockoutRiskClassifier:
         explanation_result = self.explainer.explain_instance(features)
         model_attributions = explanation_result.get("attributions", [])
 
-        # Heuristic calibration based on deterministic DSR
+        # Calibrate ML probability against deterministic Days of Stock Remaining (DSR) bands
         if safe_stock <= 0:
             calibrated_prob = 1.0
             risk_level = "Critical"
             action = "Stockout active. Issue immediate emergency order or inter-facility transfer."
-        elif days_remaining < (lead_time * 0.5) or ml_prob >= 0.70:
-            calibrated_prob = max(0.75, ml_prob)
+        elif days_remaining < (lead_time * 0.5):
+            floor_prob = 0.75 + 0.20 * (1.0 - days_remaining / max(1.0, lead_time * 0.5))
+            calibrated_prob = max(floor_prob, ml_prob)
             risk_level = "Critical"
             action = "High stockout danger. Expedite procurement and prepare lateral transfer requisition."
-        elif days_remaining < lead_time or ml_prob >= 0.40:
-            calibrated_prob = max(0.45, ml_prob)
+        elif days_remaining < lead_time:
+            calibrated_prob = max(0.45, min(0.74, ml_prob)) if ml_prob >= 0.45 else 0.45 + 0.25 * (1.0 - days_remaining / max(1.0, lead_time))
             risk_level = "High"
             action = "Reorder point reached. Initiate standard replenishment requisition."
         elif days_remaining < (lead_time * 1.5):
-            calibrated_prob = max(0.20, ml_prob)
+            calibrated_prob = max(0.20, min(0.44, ml_prob))
             risk_level = "Medium"
             action = "Inventory adequate but within safety buffer. Monitor weekly consumption."
         else:

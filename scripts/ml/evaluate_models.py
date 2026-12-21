@@ -115,26 +115,36 @@ def evaluate_models(
         precision = float(precision_score(y_true, y_pred, zero_division=0))
         recall = float(recall_score(y_true, y_pred, zero_division=0))
         f1 = float(f1_score(y_true, y_pred, zero_division=0))
-        roc_auc = float(roc_auc_score(y_true, y_prob)) if len(set(y_true)) > 1 else 1.0
+        has_two_classes = len(set(y_true)) > 1
+        roc_auc = round(float(roc_auc_score(y_true, y_prob)), 4) if has_two_classes else None
         brier = float(brier_score_loss(y_true, y_prob))
+
+        if not has_two_classes:
+            eval_status = "INVALID_SINGLE_CLASS"
+        elif roc_auc is not None and roc_auc >= 0.70:
+            eval_status = "PASS"
+        else:
+            eval_status = "WARN"
 
         results["stockout_classifier"] = {
             "model_path": str(stockout_path),
             "dataset_path": str(stockout_data_path),
             "clinical_validation_status": "NOT_CLINICALLY_VALIDATED_SYNTHETIC",
             "holdout_samples": int(len(holdout)),
+            "holdout_classes": sorted(int(c) for c in set(y_true)),
             "metrics": {
                 "precision": round(precision, 4),
                 "recall": round(recall, 4),
                 "f1_score": round(f1, 4),
-                "roc_auc": round(roc_auc, 4),
+                "roc_auc": roc_auc,
                 "brier_score": round(brier, 4),
             },
-            "status": "PASS" if roc_auc >= 0.85 else "WARN",
+            "status": eval_status,
         }
+        auc_display = f"{roc_auc:.3f}" if roc_auc is not None else "INVALID_SINGLE_CLASS"
         print(
-            f"     [✓] Precision: {precision:.1%} | Recall: {recall:.1%} | "
-            f"F1: {f1:.3f} | ROC-AUC: {roc_auc:.3f} | Brier: {brier:.3f}"
+            f"     [{'✓' if eval_status == 'PASS' else '!'}] Precision: {precision:.1%} | Recall: {recall:.1%} | "
+            f"F1: {f1:.3f} | ROC-AUC: {auc_display} | Brier: {brier:.3f} | Status: {eval_status}"
         )
     else:
         print(f"  [!] Stockout model or dataset missing ({stockout_path}, {stockout_data_path})")

@@ -656,7 +656,7 @@ def test_cold_chain_compatibility_iqr_isolation_forest_quarantine_and_forecast(
     assert plaus_dim["issue_count"] >= 1
 
     # 4. Forecasting consumes mixed-case "Issue" transactions cleanly (FR-06)
-    series = ForecastingService(db_session)._get_historical_monthly_consumption(donor_cold.id, insulin.id)
+    series, _, _ = ForecastingService(db_session)._get_historical_monthly_consumption(donor_cold.id, insulin.id)
     assert sum(series) >= 950.0
 
 

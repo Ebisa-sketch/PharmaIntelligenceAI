@@ -68,9 +68,9 @@ _EXPERIMENT_HISTORY: List[Dict[str, Any]] = [
     },
     {
         "experiment_id": "EXP-ETH-002",
-        "name": "Explainable Feature Attribution (TreeSHAP) Fidelity Benchmark",
+        "name": "Explainable Feature Attribution (Leave-One-Out Baseline Perturbation) Benchmark",
         "status": "Completed",
-        "model_type": "TreeSHAP Explainer (Lundberg & Lee)",
+        "model_type": "Baseline-Referenced Perturbation Attribution (TreeAttributionExplainer)",
         "split_strategy": "Leave-One-Facility-Out Cross-Validation",
         "horizon_days": 60,
         "evaluation_metrics": {
@@ -200,14 +200,14 @@ REGISTERED_MODELS_CATALOG: List[Dict[str, Any]] = [
         }
     },
     {
-        "name": "TreeSHAP Attribution Explainer",
-        "version": "v0.44.1",
+        "name": "Baseline-Referenced Perturbation Explainer",
+        "version": "v1.0.0",
         "category": "Explainable AI (XAI)",
-        "framework": "SHAP (Lundberg & Lee)",
+        "framework": "Custom Leave-One-Feature-Out Baseline Perturbation",
         "status": "Production",
-        "accuracy": "0.91 Stability Score",
-        "latency_ms": 42,
-        "description": "Computes exact cooperative game-theoretic Shapley values decomposing individual contributing factors behind stockout risks and forecasts.",
+        "accuracy": "Additivity-Normalized Attribution",
+        "latency_ms": 12,
+        "description": "Computes local baseline-referenced leave-one-feature-out perturbation attributions normalized to the model prediction delta.",
         "hyperparameters": {
             "check_additivity": True,
             "approximate": False,
