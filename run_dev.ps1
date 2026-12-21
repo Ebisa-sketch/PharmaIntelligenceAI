@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     PharmaIntelligence AI - One-Click Development Environment Launcher
 .DESCRIPTION
@@ -31,18 +31,33 @@ if (-not (Test-Path $PythonExe)) {
 }
 Write-Host "[✓] Python Virtual Environment detected." -ForegroundColor Green
 
-# 2. Verify Database
+# 2. Verify Database (Alembic migrations + idempotent bootstrap)
 $DbPath = Join-Path $ScriptDir "pharmaintelligence_dev.db"
+$AlembicExe = Join-Path $ScriptDir ".venv\Scripts\alembic.exe"
 if (-not (Test-Path $DbPath)) {
-    Write-Host "[*] Initializing SQLite database schema..." -ForegroundColor Yellow
-    & $PythonExe -c "import sys; sys.path.insert(0, 'backend'); from app.database.connection import engine; from app.database.base import Base; import app.models; Base.metadata.create_all(bind=engine); print('Database initialized.')"
+    Write-Host "[*] Initializing SQLite database schema via Alembic..." -ForegroundColor Yellow
+    Push-Location (Join-Path $ScriptDir "backend")
+    try {
+        & $AlembicExe upgrade head
+        if ($LASTEXITCODE -ne 0) { throw "Alembic upgrade failed." }
+        & $PythonExe -m app.database.bootstrap
+        if ($LASTEXITCODE -ne 0) { throw "Database bootstrap failed." }
+    } finally {
+        Pop-Location
+    }
 }
 Write-Host "[✓] SQLite database verified: $DbPath" -ForegroundColor Green
 
 # Optional: Seed Synthetic Clinical Data
 if ($SeedData) {
     Write-Host "[*] Seeding realistic Ethiopian healthcare datasets..." -ForegroundColor Yellow
-    & $PythonExe -m app.management.generate_synthetic --facilities 8 --months 24 --seed-db
+    Push-Location (Join-Path $ScriptDir "backend")
+    try {
+        & $PythonExe -m app.management.generate_synthetic --facilities 8 --months 24 --seed-db
+        if ($LASTEXITCODE -ne 0) { throw "Synthetic seeding failed." }
+    } finally {
+        Pop-Location
+    }
     Write-Host "[✓] Database seeded successfully." -ForegroundColor Green
 }
 

@@ -169,6 +169,8 @@ export interface ForecastResponse {
   model_type: string;
   generated_at: string;
   points: ForecastPoint[];
+  data_insufficient?: boolean;
+  data_warning?: string | null;
   summary: {
     total_projected_demand: number;
     daily_average_demand: number;
@@ -261,6 +263,8 @@ export interface ExpiryRiskItem {
   financial_value_at_risk_etb: number;
   risk_level: 'Critical' | 'High' | 'Medium' | 'Low';
   action_recommendation: string;
+  data_insufficient?: boolean;
+  data_warning?: string | null;
 }
 
 export interface RedistributionProposal {

@@ -21,7 +21,7 @@ Status classification:
 | PRC-11 | Frontend | `AuthContext` `/auth/me` session verification + lint/tsc/test/build | COMPLETE | `pnpm lint` (0 err), `pnpm type-check` (0 err), `pnpm test` (9/9), `pnpm build` (36/36 routes) |
 | PRC-12 | Backend Lint & Tests | Ruff lint + full pytest suite | COMPLETE | `ruff check .` (All checks passed!), `pytest tests -v` (`126 passed, 0 failed`) |
 | PRC-13 | Infrastructure | Nginx TLS 1.2/1.3 template (`deployment/nginx/tls.conf`) | COMPLETE | `deployment/nginx/tls.conf` created; `deployment/README.md` updated |
-| PRC-14 | Infrastructure | Docker Compose full-stack build & runtime health verification | PARTIAL | `backend.Dockerfile` fixed; verifying live Docker Desktop build & Compose startup in `DEPLOYMENT_VERIFICATION.md` |
+| PRC-14 | Infrastructure | Docker Compose full-stack build & runtime health verification | COMPLETE | `backend`, `frontend`, & `ml` images built; 5-service Compose stack healthy; `alembic` `0005 (head)`, `redis` `PONG`, `/health` & `/api/v1/health` `200` |
 | PRC-15 | Governance | Real Ethiopian hospital prospective validation & MoH approval | BLOCKED | External institutional data, TLS certificates, and clinical governance approval required |
 
 ---

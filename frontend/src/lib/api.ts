@@ -881,6 +881,8 @@ export const forecastingApi = {
         model_type: raw.model_type || modelType,
         generated_at: raw.forecast_date || new Date().toISOString(),
         points,
+        data_insufficient: Boolean(raw.data_insufficient),
+        data_warning: raw.data_warning ?? null,
         summary: {
           total_projected_demand: totalDemand,
           daily_average_demand: dailyAvg,
@@ -929,6 +931,8 @@ export const forecastingApi = {
         model_type: modelType,
         generated_at: new Date().toISOString(),
         points,
+        data_insufficient: false,
+        data_warning: null,
         summary: {
           total_projected_demand: 890,
           daily_average_demand: 9.88,
@@ -1184,6 +1188,8 @@ export const expiryApi = {
           financial_value_at_risk_etb: item.estimated_loss_etb ?? item.financial_value_at_risk_etb ?? 0,
           risk_level: item.risk_level || 'Medium',
           action_recommendation: item.recommended_action || item.action_recommendation || item.explanation || 'Monitor under FEFO.',
+          data_insufficient: Boolean(item.data_insufficient),
+          data_warning: item.data_warning ?? null,
         };
       });
     } catch (err) {

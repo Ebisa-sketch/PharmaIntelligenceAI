@@ -331,6 +331,18 @@ export default function ExpiryPreventionPage() {
         </div>
       </div>
 
+      {/* Insufficient Data Warning */}
+      {expiryRisks.some((r) => r.data_insufficient) && (
+        <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2.5 shadow-xs">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-bold">Insufficient Consumption Velocity Data: </span>
+            {expiryRisks.find((r) => r.data_warning)?.data_warning ||
+              'Some batches lack positive dispensation history; projected consumption is 0.0 units/month until dispensations are recorded.'}
+          </div>
+        </div>
+      )}
+
       {/* Expiry Risk Table */}
       <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
@@ -356,6 +368,11 @@ export default function ExpiryPreventionPage() {
                     <div className="text-[10px] text-slate-400 font-mono mt-0.5">
                       Batch: {item.batch_number}
                     </div>
+                    {item.data_insufficient && (
+                      <div className="text-[10px] text-amber-700 font-medium mt-0.5">
+                        {item.data_warning || 'No consumption history recorded'}
+                      </div>
+                    )}
                   </td>
                   <td className="px-6 py-3.5 text-right font-bold text-slate-900">
                     {(item.current_quantity ?? 0).toLocaleString()}

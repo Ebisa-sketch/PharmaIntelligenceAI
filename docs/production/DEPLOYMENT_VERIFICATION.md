@@ -14,8 +14,8 @@ This document records the deployment configuration, build/test verification resu
 - **Why it matters:** Running strict model verification as `appuser` during image build or startup fails with `PermissionError` if writing outside `/app/models` or `/app/logs`.
 - **Recommended correction:** Invoke `evaluate_models.py --output /app/models/artifacts/evaluation_summary.json --strict` in `deployment/docker/backend.Dockerfile`.
 - **Test required:** `docker compose build` and `evaluate_models.py --strict`.
-- **Verification result:** Local strict evaluation (`.\.venv\Scripts\python.exe scripts/ml/evaluate_models.py --strict`) passed (`exit 0`). `docker compose config -q` passed (`exit 0`). Live `docker compose build` / `docker compose up` in the current session could not connect to the Docker daemon (`com.docker.service` stopped / `npipe:////./pipe/dockerDesktopLinuxEngine` unavailable) because Docker Desktop is not running in the active desktop session.
-- **Status:** PARTIAL (Dockerfile fixed & Compose config validated; live Docker Desktop build/up pending running Docker Desktop daemon)
+- **Verification result:** `docker compose build` (`pharmaintelligenceai-backend`, `pharmaintelligenceai-frontend`), standalone `docker build -f deployment/docker/ml.Dockerfile` (`pharmaintelligence-ml:verify`), and `evaluate_models.py --output /app/models/artifacts/evaluation_summary.json --strict` all exited `0`. Live 5-service Compose startup (`db`, `redis`, `backend`, `frontend`, `nginx`) succeeded with all health checks passing (`alembic current` = `0005_audit_log_immutability (head)`, `redis-cli ping` = `PONG`, `GET /health` & `GET /api/v1/health` = `200` healthy PostgreSQL connected, `GET /login` = `200`). Startup with placeholder `.env` `SECRET_KEY` was also verified to fail closed (`RuntimeError: Production startup blocked`).
+- **Status:** COMPLETE
 
 ### DEP-02: Local Dev Database Initialization via Alembic
 - **Finding ID:** DEP-02
@@ -55,9 +55,11 @@ This document records the deployment configuration, build/test verification resu
    - `pnpm type-check` -> `tsc --noEmit` (`exit 0`).
    - `pnpm test` -> `tests 9, pass 9, fail 0` (`exit 0`).
    - `$env:NEXT_PUBLIC_APP_ENV="production"; $env:NEXT_PUBLIC_API_URL="/api/v1"; pnpm build` -> `36/36` routes generated (`exit 0`).
-4. **Docker Compose Config & Daemon Check:**
+4. **Docker Compose Build, Startup & Runtime Verification:**
    - `docker compose config -q` -> `COMPOSE_CONFIG_OK` (`exit 0`).
-   - `docker info` -> Failed to connect (`com.docker.service` stopped in current session); run `docker compose build` and `docker compose up -d` after starting Docker Desktop.
+   - `docker compose build` -> `pharmaintelligenceai-backend` and `pharmaintelligenceai-frontend` built cleanly (`exit 0`).
+   - `docker build -f deployment/docker/ml.Dockerfile -t pharmaintelligence-ml:verify .` -> built cleanly (`exit 0`).
+   - `docker compose up -d --force-recreate` (with strong runtime `SECRET_KEY` / `INITIAL_ADMIN_PASSWORD` on ports `18000`/`13000`/`18080`) -> `db`, `redis`, `backend`, `frontend` all `healthy`, `nginx` `Up`; `redis-cli ping` = `PONG`; `alembic current` = `0005_audit_log_immutability (head)`; `http://localhost:18080/health`, `http://localhost:18080/api/v1/health`, and `http://localhost:18080/login` all returned `200`.
 
 ---
 

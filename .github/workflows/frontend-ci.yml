@@ -52,3 +52,5 @@ jobs:
         run: pnpm build
         env:
           NEXT_TELEMETRY_DISABLED: 1
+          NEXT_PUBLIC_APP_ENV: production
+          NEXT_PUBLIC_API_URL: /api/v1

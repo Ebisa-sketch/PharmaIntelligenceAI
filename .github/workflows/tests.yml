@@ -33,6 +33,12 @@ jobs:
           python scripts/data/validate_dataset.py --data data/synthetic/sample_data/synthetic_inventory.csv --schema data/schemas/inventory_schema.json
           python scripts/data/validate_dataset.py --data data/synthetic/sample_data/synthetic_batches.csv --schema data/schemas/batch_schema.json
 
+      - name: Run ML Training & Strict Evaluation Gate
+        run: |
+          python scripts/ml/prepare_training_data.py
+          python scripts/ml/train_models.py --module all
+          python scripts/ml/evaluate_models.py --strict
+
       - name: Run Test Suite
         working-directory: ./backend
         run: pytest tests -v --maxfail=5

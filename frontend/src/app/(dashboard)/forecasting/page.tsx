@@ -174,6 +174,18 @@ export default function DemandForecastingPage() {
         </div>
       </div>
 
+      {/* Insufficient Data Warning */}
+      {forecast?.data_insufficient && (
+        <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2.5 shadow-xs">
+          <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-bold">Insufficient Historical Consumption Data: </span>
+            {forecast.data_warning ||
+              'Too few recorded dispensation transactions for reliable demand forecasting. Record additional bin-card dispensations and verify with pharmacist review.'}
+          </div>
+        </div>
+      )}
+
       {/* Forecast Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <div className="p-4 bg-white rounded-xl border border-slate-200/80 shadow-xs">

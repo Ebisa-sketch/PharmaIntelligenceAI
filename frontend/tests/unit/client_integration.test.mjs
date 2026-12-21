@@ -171,4 +171,16 @@ test('Frontend AuthContext: validates stored session against /auth/me on mount',
   assert.match(authSource, /isOfflineDemoToken\(/);
 });
 
+test('Frontend Data-Insufficient Warnings: API mapping and UI banners present', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const apiSource = readFileSync(resolve(process.cwd(), 'src/lib/api.ts'), 'utf8');
+  const forecastPage = readFileSync(resolve(process.cwd(), 'src/app/(dashboard)/forecasting/page.tsx'), 'utf8');
+  const expiryPage = readFileSync(resolve(process.cwd(), 'src/app/(dashboard)/expiry-prevention/page.tsx'), 'utf8');
+  assert.match(apiSource, /data_insufficient:\s*Boolean\(raw\.data_insufficient\)/);
+  assert.match(apiSource, /data_insufficient:\s*Boolean\(item\.data_insufficient\)/);
+  assert.match(forecastPage, /forecast\?\.data_insufficient/);
+  assert.match(expiryPage, /expiryRisks\.some\(\(r\)\s*=>\s*r\.data_insufficient\)/);
+});
+
 
