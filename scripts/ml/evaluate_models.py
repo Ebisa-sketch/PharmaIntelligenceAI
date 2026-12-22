@@ -109,8 +109,19 @@ def evaluate_models(
         holdout = df.iloc[split_idx:]
         X_eval = holdout[STOCKOUT_FEATURE_COLUMNS].to_numpy(dtype=float)
         y_true = holdout["is_stockout"].to_numpy(dtype=int)
-        y_pred = clf.predict(X_eval)
+        meta_path = stockout_path.parent / "stockout_metadata.json"
+        threshold = 0.5
+        if meta_path.exists():
+            try:
+                threshold = float(
+                    json.loads(meta_path.read_text(encoding="utf-8"))
+                    .get("calibration", {})
+                    .get("optimal_threshold", 0.5)
+                )
+            except Exception:
+                threshold = 0.5
         y_prob = clf.predict_proba(X_eval)[:, 1]
+        y_pred = (y_prob >= threshold).astype(int)
 
         precision = float(precision_score(y_true, y_pred, zero_division=0))
         recall = float(recall_score(y_true, y_pred, zero_division=0))

@@ -18,14 +18,15 @@ import numpy as np
 from sqlalchemy import func
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.exceptions import EntityNotFoundException
+from app.core.exceptions import EntityNotFoundException, UnauthorizedActionException
 
 from app.models.batch import Batch
 from app.models.facility import Facility
 from app.models.medicine import Medicine
 from app.models.inventory import Inventory
+from app.models.recommendation import RedistributionRecommendation
 from app.models.transaction import InventoryTransaction
-from app.models.experiment import ModelExperiment
+from app.models.experiment import ModelExperiment, ModelRegistryVersion
 from app.ml.simulation_scenarios import RedistributionSimulator
 from app.ml.syntetos_boylan import SyntetosBoylanClassifier
 from app.ml.decensoring import StockoutDecensoringTransformer
@@ -36,6 +37,7 @@ if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
 from ml.evaluation.backtesting.rolling_origin import RollingOriginBacktester
+from ml.evaluation.drift_monitor import evaluate_feature_drift
 from ml.common.metrics import calculate_probabilistic_metrics
 
 
@@ -692,6 +694,237 @@ class ExperimentService:
         self.db.refresh(row)
         return self._serialize_experiment(row)
 
+    def evaluate_model_drift(self, facility_ids: Optional[List[int]] = None) -> Dict[str, Any]:
+        """Evaluates feature distribution drift (PSI & z-shift) between live inventory and training baseline."""
+        from app.ml.stockout_classifier import STOCKOUT_FEATURE_NAMES
+
+        clf = StockoutRiskClassifier()
+        ref_stats = (clf.artifact_metadata or {}).get("feature_reference_stats", {})
+
+        inv_q = self.db.query(Inventory)
+        if facility_ids is not None:
+            inv_q = inv_q.filter(Inventory.facility_id.in_(facility_ids))
+        inventories = inv_q.all()
+        meds = {m.id: m for m in self.db.query(Medicine).all()}
+
+        live_vectors: List[List[float]] = []
+        for inv in inventories:
+            med = meds.get(inv.medicine_id)
+            if not med:
+                continue
+            daily_rate = max(0.05, (inv.average_monthly_consumption or 0.0) / 30.0)
+            lead_time = float(med.lead_time_days or 14.0)
+            ss = float(med.minimum_stock_level or 1.0)
+            vec = clf.extract_features(
+                usable_stock=float(inv.usable_stock or 0.0),
+                daily_consumption=daily_rate,
+                lead_time_days=lead_time,
+                safety_stock=ss,
+            )
+            live_vectors.append([float(v) for v in vec])
+
+        report = evaluate_feature_drift(
+            reference_stats=ref_stats,
+            live_feature_vectors=live_vectors,
+            feature_names=STOCKOUT_FEATURE_NAMES,
+        )
+        report["model_version"] = (clf.artifact_metadata or {}).get("model_version", "unknown")
+        report["clinical_validation_status"] = (clf.artifact_metadata or {}).get(
+            "clinical_validation_status", "NOT_CLINICALLY_VALIDATED_SYNTHETIC"
+        )
+        return report
+
+    def evaluate_pilot_outcomes(self, facility_ids: Optional[List[int]] = None) -> Dict[str, Any]:
+        """Computes operational pilot KPIs (stockout rate, expiry waste ETB, emergency transfers) from live DB."""
+        from datetime import date, timedelta
+
+        inv_q = self.db.query(Inventory)
+        batch_q = self.db.query(Batch)
+        rec_q = self.db.query(RedistributionRecommendation)
+        if facility_ids is not None:
+            inv_q = inv_q.filter(Inventory.facility_id.in_(facility_ids))
+            batch_q = batch_q.filter(Batch.facility_id.in_(facility_ids))
+            rec_q = rec_q.filter(
+                (RedistributionRecommendation.source_facility_id.in_(facility_ids))
+                | (RedistributionRecommendation.target_facility_id.in_(facility_ids))
+            )
+
+        inventories = inv_q.all()
+        batches = batch_q.all()
+        recommendations = rec_q.all()
+
+        total_skus = len(inventories)
+        stocked_out_skus = sum(1 for i in inventories if float(i.usable_stock or 0.0) <= 0.0)
+        stockout_rate_pct = round((stocked_out_skus / total_skus) * 100.0, 2) if total_skus else 0.0
+
+        today = date.today()
+        near_cutoff = today + timedelta(days=90)
+        expired_value_etb = sum(
+            float(b.quantity_remaining or 0.0) * float(b.unit_cost_etb or 0.0)
+            for b in batches
+            if b.expiry_date < today or b.status == "Expired"
+        )
+        near_expiry_value_etb = sum(
+            float(b.quantity_remaining or 0.0) * float(b.unit_cost_etb or 0.0)
+            for b in batches
+            if today <= b.expiry_date <= near_cutoff and b.status == "Active"
+        )
+
+        total_recs = len(recommendations)
+        executed_recs = sum(1 for r in recommendations if r.status == "Executed")
+        emergency_recs = sum(1 for r in recommendations if (r.priority or "").lower() in {"critical", "high"})
+
+        return {
+            "scope_facilities_count": len(set(i.facility_id for i in inventories)),
+            "total_inventory_skus": total_skus,
+            "stocked_out_skus": stocked_out_skus,
+            "stockout_rate_pct": stockout_rate_pct,
+            "expired_waste_value_etb": round(expired_value_etb, 2),
+            "near_expiry_90d_value_etb": round(near_expiry_value_etb, 2),
+            "total_redistribution_recommendations": total_recs,
+            "executed_redistributions": executed_recs,
+            "emergency_priority_recommendations": emergency_recs,
+            "emergency_order_share_pct": round((emergency_recs / total_recs) * 100.0, 2) if total_recs else 0.0,
+            "measurement_source": "live_operational_database",
+            "clinical_validation_status": "PROSPECTIVE_PILOT_TRACKING",
+        }
+
+    @staticmethod
+    def _serialize_governance_version(row: ModelRegistryVersion) -> Dict[str, Any]:
+        return {
+            "id": row.id,
+            "model_name": row.model_name,
+            "version": row.version,
+            "artifact_path": row.artifact_path,
+            "artifact_sha256": row.artifact_sha256,
+            "clinical_validation_status": row.clinical_validation_status,
+            "governance_status": row.governance_status,
+            "is_active": row.is_active,
+            "metrics": json.loads(row.metrics_json or "{}"),
+            "registered_by": row.registered_by,
+            "approved_by": row.approved_by,
+            "approved_at": row.approved_at.isoformat() if row.approved_at else None,
+            "approval_notes": row.approval_notes,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+
+    def list_governance_versions(self, model_name: Optional[str] = None) -> List[Dict[str, Any]]:
+        q = self.db.query(ModelRegistryVersion)
+        if model_name:
+            q = q.filter(ModelRegistryVersion.model_name == model_name)
+        rows = q.order_by(ModelRegistryVersion.created_at.desc(), ModelRegistryVersion.id.desc()).all()
+        return [self._serialize_governance_version(r) for r in rows]
+
+    def register_model_version(self, payload: Dict[str, Any], user_id: int) -> Dict[str, Any]:
+        model_name = str(payload.get("model_name", "")).strip()
+        version = str(payload.get("version", "")).strip()
+        artifact_path = str(payload.get("artifact_path", "")).strip()
+        artifact_sha256 = str(payload.get("artifact_sha256", "")).strip()
+        if not model_name or not version or not artifact_path or len(artifact_sha256) < 16:
+            raise UnauthorizedActionException(
+                "model_name, version, artifact_path, and valid artifact_sha256 are required."
+            )
+        existing = (
+            self.db.query(ModelRegistryVersion)
+            .filter(
+                ModelRegistryVersion.model_name == model_name,
+                ModelRegistryVersion.version == version,
+            )
+            .first()
+        )
+        if existing:
+            raise UnauthorizedActionException(
+                f"Model version '{model_name}:{version}' is already registered."
+            )
+        row = ModelRegistryVersion(
+            model_name=model_name,
+            version=version,
+            artifact_path=artifact_path,
+            artifact_sha256=artifact_sha256,
+            clinical_validation_status=str(
+                payload.get("clinical_validation_status", "NOT_CLINICALLY_VALIDATED_SYNTHETIC")
+            ),
+            governance_status="Staging",
+            is_active=False,
+            metrics_json=json.dumps(payload.get("metrics", {})),
+            registered_by=user_id,
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        return self._serialize_governance_version(row)
+
+    def approve_model_version(self, version_id: int, user_id: int, notes: Optional[str] = None) -> Dict[str, Any]:
+        row = self.db.get(ModelRegistryVersion, version_id)
+        if not row:
+            raise EntityNotFoundException(f"Model registry version {version_id} not found.")
+        if row.governance_status not in {"Staging", "RolledBack"}:
+            raise UnauthorizedActionException(
+                f"Cannot approve model version in status '{row.governance_status}'."
+            )
+        row.governance_status = "Approved"
+        row.approved_by = user_id
+        row.approved_at = datetime.now(timezone.utc)
+        row.approval_notes = notes or "Approved for controlled deployment."
+        self.db.commit()
+        self.db.refresh(row)
+        return self._serialize_governance_version(row)
+
+    def activate_model_version(self, version_id: int) -> Dict[str, Any]:
+        row = self.db.get(ModelRegistryVersion, version_id)
+        if not row:
+            raise EntityNotFoundException(f"Model registry version {version_id} not found.")
+        if row.governance_status not in {"Approved", "Active"}:
+            raise UnauthorizedActionException(
+                f"Only Approved model versions can be activated (current status: '{row.governance_status}')."
+            )
+        others = (
+            self.db.query(ModelRegistryVersion)
+            .filter(
+                ModelRegistryVersion.model_name == row.model_name,
+                ModelRegistryVersion.id != row.id,
+                ModelRegistryVersion.is_active.is_(True),
+            )
+            .all()
+        )
+        for other in others:
+            other.is_active = False
+            if other.governance_status == "Active":
+                other.governance_status = "Approved"
+        row.governance_status = "Active"
+        row.is_active = True
+        self.db.commit()
+        self.db.refresh(row)
+        return self._serialize_governance_version(row)
+
+    def rollback_model_version(self, version_id: int, notes: Optional[str] = None) -> Dict[str, Any]:
+        target = self.db.get(ModelRegistryVersion, version_id)
+        if not target:
+            raise EntityNotFoundException(f"Model registry version {version_id} not found.")
+        if target.governance_status not in {"Approved", "RolledBack"}:
+            raise UnauthorizedActionException(
+                f"Cannot roll back to unapproved version in status '{target.governance_status}'."
+            )
+        current_active = (
+            self.db.query(ModelRegistryVersion)
+            .filter(
+                ModelRegistryVersion.model_name == target.model_name,
+                ModelRegistryVersion.id != target.id,
+                ModelRegistryVersion.is_active.is_(True),
+            )
+            .all()
+        )
+        for active in current_active:
+            active.is_active = False
+            active.governance_status = "RolledBack"
+            if notes:
+                active.approval_notes = f"Rolled back: {notes}"
+        target.governance_status = "Active"
+        target.is_active = True
+        self.db.commit()
+        self.db.refresh(target)
+        return self._serialize_governance_version(target)
+
     @classmethod
     def execute_enqueued_experiment(
         cls,
@@ -776,3 +1009,234 @@ class ExperimentService:
         self.db.commit()
         self.db.refresh(row)
         return self._serialize_experiment(row)
+
+    def evaluate_model_drift(self, facility_ids: Optional[List[int]] = None) -> Dict[str, Any]:
+        """Evaluates feature distribution drift (PSI & z-shift) between live inventory and training baseline."""
+        from app.ml.stockout_classifier import STOCKOUT_FEATURE_NAMES
+
+        clf = StockoutRiskClassifier()
+        ref_stats = (clf.artifact_metadata or {}).get("feature_reference_stats", {})
+
+        inv_q = self.db.query(Inventory)
+        if facility_ids is not None:
+            inv_q = inv_q.filter(Inventory.facility_id.in_(facility_ids))
+        inventories = inv_q.all()
+        meds = {m.id: m for m in self.db.query(Medicine).all()}
+
+        live_vectors: List[List[float]] = []
+        for inv in inventories:
+            med = meds.get(inv.medicine_id)
+            if not med:
+                continue
+            daily_rate = max(0.05, (inv.average_monthly_consumption or 0.0) / 30.0)
+            lead_time = float(med.lead_time_days or 14.0)
+            ss = float(med.minimum_stock_level or 1.0)
+            vec = clf.extract_features(
+                usable_stock=float(inv.usable_stock or 0.0),
+                daily_consumption=daily_rate,
+                lead_time_days=lead_time,
+                safety_stock=ss,
+            )
+            live_vectors.append([float(v) for v in vec])
+
+        report = evaluate_feature_drift(
+            reference_stats=ref_stats,
+            live_feature_vectors=live_vectors,
+            feature_names=STOCKOUT_FEATURE_NAMES,
+        )
+        report["model_version"] = (clf.artifact_metadata or {}).get("model_version", "unknown")
+        report["clinical_validation_status"] = (clf.artifact_metadata or {}).get(
+            "clinical_validation_status", "NOT_CLINICALLY_VALIDATED_SYNTHETIC"
+        )
+        return report
+
+    def evaluate_pilot_outcomes(self, facility_ids: Optional[List[int]] = None) -> Dict[str, Any]:
+        """Computes operational pilot KPIs (stockout rate, expiry waste ETB, emergency transfers) from live DB."""
+        from datetime import date, timedelta
+
+        inv_q = self.db.query(Inventory)
+        batch_q = self.db.query(Batch)
+        rec_q = self.db.query(RedistributionRecommendation)
+        if facility_ids is not None:
+            inv_q = inv_q.filter(Inventory.facility_id.in_(facility_ids))
+            batch_q = batch_q.filter(Batch.facility_id.in_(facility_ids))
+            rec_q = rec_q.filter(
+                (RedistributionRecommendation.source_facility_id.in_(facility_ids))
+                | (RedistributionRecommendation.target_facility_id.in_(facility_ids))
+            )
+
+        inventories = inv_q.all()
+        batches = batch_q.all()
+        recommendations = rec_q.all()
+
+        total_skus = len(inventories)
+        stocked_out_skus = sum(1 for i in inventories if float(i.usable_stock or 0.0) <= 0.0)
+        stockout_rate_pct = round((stocked_out_skus / total_skus) * 100.0, 2) if total_skus else 0.0
+
+        today = date.today()
+        near_cutoff = today + timedelta(days=90)
+        expired_value_etb = sum(
+            float(b.quantity_remaining or 0.0) * float(b.unit_cost_etb or 0.0)
+            for b in batches
+            if b.expiry_date < today or b.status == "Expired"
+        )
+        near_expiry_value_etb = sum(
+            float(b.quantity_remaining or 0.0) * float(b.unit_cost_etb or 0.0)
+            for b in batches
+            if today <= b.expiry_date <= near_cutoff and b.status == "Active"
+        )
+
+        total_recs = len(recommendations)
+        executed_recs = sum(1 for r in recommendations if r.status == "Executed")
+        emergency_recs = sum(1 for r in recommendations if (r.priority or "").lower() in {"critical", "high"})
+
+        return {
+            "scope_facilities_count": len(set(i.facility_id for i in inventories)),
+            "total_inventory_skus": total_skus,
+            "stocked_out_skus": stocked_out_skus,
+            "stockout_rate_pct": stockout_rate_pct,
+            "expired_waste_value_etb": round(expired_value_etb, 2),
+            "near_expiry_90d_value_etb": round(near_expiry_value_etb, 2),
+            "total_redistribution_recommendations": total_recs,
+            "executed_redistributions": executed_recs,
+            "emergency_priority_recommendations": emergency_recs,
+            "emergency_order_share_pct": round((emergency_recs / total_recs) * 100.0, 2) if total_recs else 0.0,
+            "measurement_source": "live_operational_database",
+            "clinical_validation_status": "PROSPECTIVE_PILOT_TRACKING",
+        }
+
+    @staticmethod
+    def _serialize_governance_version(row: ModelRegistryVersion) -> Dict[str, Any]:
+        return {
+            "id": row.id,
+            "model_name": row.model_name,
+            "version": row.version,
+            "artifact_path": row.artifact_path,
+            "artifact_sha256": row.artifact_sha256,
+            "clinical_validation_status": row.clinical_validation_status,
+            "governance_status": row.governance_status,
+            "is_active": row.is_active,
+            "metrics": json.loads(row.metrics_json or "{}"),
+            "registered_by": row.registered_by,
+            "approved_by": row.approved_by,
+            "approved_at": row.approved_at.isoformat() if row.approved_at else None,
+            "approval_notes": row.approval_notes,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+
+    def list_governance_versions(self, model_name: Optional[str] = None) -> List[Dict[str, Any]]:
+        q = self.db.query(ModelRegistryVersion)
+        if model_name:
+            q = q.filter(ModelRegistryVersion.model_name == model_name)
+        rows = q.order_by(ModelRegistryVersion.created_at.desc(), ModelRegistryVersion.id.desc()).all()
+        return [self._serialize_governance_version(r) for r in rows]
+
+    def register_model_version(self, payload: Dict[str, Any], user_id: int) -> Dict[str, Any]:
+        model_name = str(payload.get("model_name", "")).strip()
+        version = str(payload.get("version", "")).strip()
+        artifact_path = str(payload.get("artifact_path", "")).strip()
+        artifact_sha256 = str(payload.get("artifact_sha256", "")).strip()
+        if not model_name or not version or not artifact_path or len(artifact_sha256) < 16:
+            raise UnauthorizedActionException(
+                "model_name, version, artifact_path, and valid artifact_sha256 are required."
+            )
+        existing = (
+            self.db.query(ModelRegistryVersion)
+            .filter(
+                ModelRegistryVersion.model_name == model_name,
+                ModelRegistryVersion.version == version,
+            )
+            .first()
+        )
+        if existing:
+            raise UnauthorizedActionException(
+                f"Model version '{model_name}:{version}' is already registered."
+            )
+        row = ModelRegistryVersion(
+            model_name=model_name,
+            version=version,
+            artifact_path=artifact_path,
+            artifact_sha256=artifact_sha256,
+            clinical_validation_status=str(
+                payload.get("clinical_validation_status", "NOT_CLINICALLY_VALIDATED_SYNTHETIC")
+            ),
+            governance_status="Staging",
+            is_active=False,
+            metrics_json=json.dumps(payload.get("metrics", {})),
+            registered_by=user_id,
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        return self._serialize_governance_version(row)
+
+    def approve_model_version(self, version_id: int, user_id: int, notes: Optional[str] = None) -> Dict[str, Any]:
+        row = self.db.get(ModelRegistryVersion, version_id)
+        if not row:
+            raise EntityNotFoundException(f"Model registry version {version_id} not found.")
+        if row.governance_status not in {"Staging", "RolledBack"}:
+            raise UnauthorizedActionException(
+                f"Cannot approve model version in status '{row.governance_status}'."
+            )
+        row.governance_status = "Approved"
+        row.approved_by = user_id
+        row.approved_at = datetime.now(timezone.utc)
+        row.approval_notes = notes or "Approved for controlled deployment."
+        self.db.commit()
+        self.db.refresh(row)
+        return self._serialize_governance_version(row)
+
+    def activate_model_version(self, version_id: int) -> Dict[str, Any]:
+        row = self.db.get(ModelRegistryVersion, version_id)
+        if not row:
+            raise EntityNotFoundException(f"Model registry version {version_id} not found.")
+        if row.governance_status not in {"Approved", "Active"}:
+            raise UnauthorizedActionException(
+                f"Only Approved model versions can be activated (current status: '{row.governance_status}')."
+            )
+        others = (
+            self.db.query(ModelRegistryVersion)
+            .filter(
+                ModelRegistryVersion.model_name == row.model_name,
+                ModelRegistryVersion.id != row.id,
+                ModelRegistryVersion.is_active.is_(True),
+            )
+            .all()
+        )
+        for other in others:
+            other.is_active = False
+            if other.governance_status == "Active":
+                other.governance_status = "Approved"
+        row.governance_status = "Active"
+        row.is_active = True
+        self.db.commit()
+        self.db.refresh(row)
+        return self._serialize_governance_version(row)
+
+    def rollback_model_version(self, version_id: int, notes: Optional[str] = None) -> Dict[str, Any]:
+        target = self.db.get(ModelRegistryVersion, version_id)
+        if not target:
+            raise EntityNotFoundException(f"Model registry version {version_id} not found.")
+        if target.governance_status not in {"Approved", "RolledBack"}:
+            raise UnauthorizedActionException(
+                f"Cannot roll back to unapproved version in status '{target.governance_status}'."
+            )
+        current_active = (
+            self.db.query(ModelRegistryVersion)
+            .filter(
+                ModelRegistryVersion.model_name == target.model_name,
+                ModelRegistryVersion.id != target.id,
+                ModelRegistryVersion.is_active.is_(True),
+            )
+            .all()
+        )
+        for active in current_active:
+            active.is_active = False
+            active.governance_status = "RolledBack"
+            if notes:
+                active.approval_notes = f"Rolled back: {notes}"
+        target.governance_status = "Active"
+        target.is_active = True
+        self.db.commit()
+        self.db.refresh(target)
+        return self._serialize_governance_version(target)

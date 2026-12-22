@@ -829,7 +829,7 @@ def test_ml_artifact_provenance_and_strict_validation_gate(tmp_path):
     s_meta = train_stockout_model(data_dir, artifacts_dir / "stockout")
 
     for meta in (f_meta, s_meta):
-        assert meta["model_version"] == "1.0.0"
+        assert meta["model_version"] in {"1.0.0", "1.1.0"}
         assert meta["data_version"].startswith("sha256:")
         assert len(meta["data_sha256"]) == 64
         assert "runtime_versions" in meta["training_config"]

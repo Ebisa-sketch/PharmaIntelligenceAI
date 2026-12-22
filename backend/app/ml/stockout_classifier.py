@@ -240,6 +240,7 @@ class StockoutRiskClassifier:
         if not key_drivers:
             key_drivers.append("Stable consumption within acceptable safety stock margins")
 
+        cal_meta = (self.artifact_metadata or {}).get("calibration", {})
         return {
             "facility_id": facility_id,
             "facility_name": facility_name,
@@ -249,6 +250,8 @@ class StockoutRiskClassifier:
             "projected_daily_consumption": round(daily_rate, 2),
             "days_until_stockout": round(days_remaining, 1),
             "stockout_risk_score": round(calibrated_prob, 2),
+            "decision_threshold": float(cal_meta.get("optimal_threshold", 0.5)),
+            "calibration_method": cal_meta.get("method", "uncalibrated"),
             "risk_level": risk_level,
             "estimated_stockout_date": stockout_date,
             "key_drivers": key_drivers,

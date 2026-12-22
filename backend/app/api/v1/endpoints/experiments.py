@@ -109,6 +109,119 @@ def run_experiment_async(
     return queued
 
 
+@router.get("/drift", summary="Evaluate live feature drift (PSI & z-shift) against training baseline")
+def get_model_drift(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "regional_manager", "data_analyst", "auditor"])),
+) -> Dict[str, Any]:
+    """Monitors live facility inventory features against training reference distributions."""
+    scoped_facility_ids = resolve_scoped_facility_ids(current_user, None, db=db)
+    return ExperimentService(db).evaluate_model_drift(facility_ids=scoped_facility_ids)
+
+
+@router.get("/pilot-outcomes", summary="Track operational pilot KPIs (stockout rate, expiry waste, emergency share)")
+def get_pilot_outcomes(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "regional_manager", "pharmacy_manager", "data_analyst", "auditor"])),
+) -> Dict[str, Any]:
+    """Reports real operational supply-chain outcomes across authorized facilities."""
+    scoped_facility_ids = resolve_scoped_facility_ids(current_user, None, db=db)
+    return ExperimentService(db).evaluate_pilot_outcomes(facility_ids=scoped_facility_ids)
+
+
+@router.get("/governance/models", summary="List formal model registry versions and governance state")
+def list_governance_versions(
+    model_name: str | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> List[Dict[str, Any]]:
+    return ExperimentService(db).list_governance_versions(model_name=model_name)
+
+
+@router.post("/governance/register", status_code=status.HTTP_201_CREATED, summary="Register candidate model version in Staging")
+def register_model_version(
+    payload: Dict[str, Any],
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "data_analyst"])),
+) -> Dict[str, Any]:
+    result = ExperimentService(db).register_model_version(payload, user_id=current_user.id)
+    AuditService.log_action(
+        db,
+        action="REGISTER_MODEL_VERSION",
+        entity_type="ModelRegistryVersion",
+        user_id=current_user.id,
+        entity_id=str(result["id"]),
+        ip_address=get_client_ip(request),
+        details={"model_name": result["model_name"], "version": result["version"]},
+    )
+    return result
+
+
+@router.post("/governance/{version_id}/approve", summary="Approve Staging model version for deployment")
+def approve_model_version(
+    version_id: int,
+    payload: Dict[str, Any] | None = None,
+    request: Request = None,  # type: ignore[assignment]
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "regional_manager"])),
+) -> Dict[str, Any]:
+    notes = (payload or {}).get("notes")
+    result = ExperimentService(db).approve_model_version(version_id, user_id=current_user.id, notes=notes)
+    AuditService.log_action(
+        db,
+        action="APPROVE_MODEL_VERSION",
+        entity_type="ModelRegistryVersion",
+        user_id=current_user.id,
+        entity_id=str(version_id),
+        ip_address=get_client_ip(request) if request else "unknown",
+        details={"model_name": result["model_name"], "version": result["version"], "notes": notes},
+    )
+    return result
+
+
+@router.post("/governance/{version_id}/activate", summary="Promote Approved model version to Active")
+def activate_model_version(
+    version_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+) -> Dict[str, Any]:
+    result = ExperimentService(db).activate_model_version(version_id)
+    AuditService.log_action(
+        db,
+        action="ACTIVATE_MODEL_VERSION",
+        entity_type="ModelRegistryVersion",
+        user_id=current_user.id,
+        entity_id=str(version_id),
+        ip_address=get_client_ip(request),
+        details={"model_name": result["model_name"], "version": result["version"]},
+    )
+    return result
+
+
+@router.post("/governance/{version_id}/rollback", summary="Roll back Active model to a previously Approved version")
+def rollback_model_version(
+    version_id: int,
+    payload: Dict[str, Any] | None = None,
+    request: Request = None,  # type: ignore[assignment]
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+) -> Dict[str, Any]:
+    notes = (payload or {}).get("notes")
+    result = ExperimentService(db).rollback_model_version(version_id, notes=notes)
+    AuditService.log_action(
+        db,
+        action="ROLLBACK_MODEL_VERSION",
+        entity_type="ModelRegistryVersion",
+        user_id=current_user.id,
+        entity_id=str(version_id),
+        ip_address=get_client_ip(request) if request else "unknown",
+        details={"model_name": result["model_name"], "version": result["version"], "notes": notes},
+    )
+    return result
+
+
 @router.get("/{experiment_id}", summary="Get experiment run status and evaluation metrics")
 def get_experiment(
     experiment_id: str,

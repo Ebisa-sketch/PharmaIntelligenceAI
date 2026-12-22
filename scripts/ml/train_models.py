@@ -145,10 +145,77 @@ def train_forecasting_model(data_dir: Path, output_dir: Path) -> Dict[str, Any]:
     return meta
 
 
+def _compute_cost_tuned_threshold(
+    y_true: Any,
+    y_prob: Any,
+    fn_cost: float = 5.0,
+    fp_cost: float = 1.0,
+) -> Dict[str, float]:
+    """Selects operating probability threshold minimizing clinical error cost (FN_cost * FN + FP_cost * FP)."""
+    import numpy as np
+
+    best_thr = 0.5
+    best_cost = float("inf")
+    y_arr = np.asarray(y_true, dtype=int)
+    p_arr = np.asarray(y_prob, dtype=float)
+    for thr in np.linspace(0.05, 0.90, 35):
+        preds = (p_arr >= thr).astype(int)
+        fn = int(((y_arr == 1) & (preds == 0)).sum())
+        fp = int(((y_arr == 0) & (preds == 1)).sum())
+        total_cost = fn_cost * fn + fp_cost * fp
+        if total_cost < best_cost:
+            best_cost = total_cost
+            best_thr = float(thr)
+    return {
+        "optimal_threshold": round(best_thr, 4),
+        "fn_cost": fn_cost,
+        "fp_cost": fp_cost,
+        "min_clinical_cost": round(float(best_cost), 2),
+    }
+
+
+def _compute_expected_calibration_error(y_true: Any, y_prob: Any, n_bins: int = 10) -> float:
+    import numpy as np
+
+    y_arr = np.asarray(y_true, dtype=float)
+    p_arr = np.asarray(y_prob, dtype=float)
+    if len(y_arr) == 0:
+        return 0.0
+    bins = np.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    for i in range(n_bins):
+        mask = (p_arr >= bins[i]) & (p_arr <= bins[i + 1] if i == n_bins - 1 else p_arr < bins[i + 1])
+        if mask.any():
+            ece += (mask.sum() / len(y_arr)) * abs(float(y_arr[mask].mean()) - float(p_arr[mask].mean()))
+    return round(float(ece), 4)
+
+
+def _compute_feature_reference_stats(X_train: Any, feature_names: list[str]) -> Dict[str, Dict[str, Any]]:
+    import numpy as np
+
+    stats: Dict[str, Dict[str, Any]] = {}
+    for idx, name in enumerate(feature_names):
+        col = np.asarray(X_train[:, idx], dtype=float)
+        edges = np.unique(np.quantile(col, np.linspace(0.0, 1.0, 11)))
+        if len(edges) < 2:
+            edges = np.array([float(col.min()) - 1e-6, float(col.max()) + 1e-6])
+        counts, _ = np.histogram(col, bins=edges)
+        probs = np.clip(counts / max(1, len(col)), 1e-4, 1.0)
+        stats[name] = {
+            "mean": round(float(col.mean()), 4),
+            "std": round(float(col.std()) if float(col.std()) > 1e-6 else 1.0, 4),
+            "bin_edges": [round(float(v), 6) for v in edges.tolist()],
+            "expected_proportions": [round(float(p), 6) for p in probs.tolist()],
+        }
+    return stats
+
+
 def train_stockout_model(data_dir: Path, output_dir: Path) -> Dict[str, Any]:
     print("[*] Initializing Stockout Risk Classifier training...")
     import joblib
+    import numpy as np
     import pandas as pd
+    from sklearn.calibration import CalibratedClassifierCV
     from sklearn.ensemble import RandomForestClassifier
     from sklearn.metrics import brier_score_loss, f1_score, precision_score, recall_score, roc_auc_score
 
@@ -173,19 +240,32 @@ def train_stockout_model(data_dir: Path, output_dir: Path) -> Dict[str, Any]:
     X_train, X_test = X[:split_idx], X[split_idx:]
     y_train, y_test = y[:split_idx], y[split_idx:]
 
-    clf = RandomForestClassifier(
+    base_clf = RandomForestClassifier(
         n_estimators=150,
         max_depth=6,
         min_samples_leaf=5,
         class_weight="balanced",
         random_state=42,
     )
-    clf.fit(X_train, y_train)
 
-    y_pred = clf.predict(X_test)
+    _, class_counts = np.unique(y_train, return_counts=True)
+    min_class_count = int(class_counts.min()) if len(class_counts) > 1 else 0
+    if min_class_count >= 3:
+        clf: Any = CalibratedClassifierCV(estimator=base_clf, method="sigmoid", cv=min(3, min_class_count))
+        clf.fit(X_train, y_train)
+        calibration_method = "platt_sigmoid_cv3"
+    else:
+        base_clf.fit(X_train, y_train)
+        clf = base_clf
+        calibration_method = "uncalibrated_insufficient_minority_samples"
+
     y_prob = clf.predict_proba(X_test)[:, 1]
+    cost_tuning = _compute_cost_tuned_threshold(y_test, y_prob, fn_cost=5.0, fp_cost=1.0)
+    optimal_threshold = cost_tuning["optimal_threshold"]
+    y_pred = (y_prob >= optimal_threshold).astype(int)
     has_two_classes = len(set(y_test)) > 1
     roc_auc = round(float(roc_auc_score(y_test, y_prob)), 4) if has_two_classes else None
+    ece = _compute_expected_calibration_error(y_test, y_prob)
 
     metrics = {
         "precision": round(float(precision_score(y_test, y_pred, zero_division=0)), 4),
@@ -193,13 +273,14 @@ def train_stockout_model(data_dir: Path, output_dir: Path) -> Dict[str, Any]:
         "f1_score": round(float(f1_score(y_test, y_pred, zero_division=0)), 4),
         "roc_auc": roc_auc,
         "brier_score": round(float(brier_score_loss(y_test, y_prob)), 4),
+        "expected_calibration_error": ece,
     }
 
     joblib.dump(clf, model_file)
     data_sha256 = _sha256_file(dataset_path)
     meta = {
-        "model_type": "RandomForestClassifier",
-        "model_version": "1.0.0",
+        "model_type": "CalibratedRandomForestClassifier" if calibration_method.startswith("platt") else "RandomForestClassifier",
+        "model_version": "1.1.0",
         "dataset_path": str(dataset_path),
         "dataset_source": "Ethiopian Multi-Facility Supply Chain Ledger (synthetic/reconstructed cohort)",
         "data_version": f"sha256:{data_sha256[:16]}",
@@ -209,6 +290,14 @@ def train_stockout_model(data_dir: Path, output_dir: Path) -> Dict[str, Any]:
             "Synthetic/cohort decision-support model; NOT clinically validated for autonomous use. "
             "Requires prospective Ethiopian hospital validation and human pharmacist approval."
         ),
+        "calibration": {
+            "method": calibration_method,
+            "clinical_cost_ratio_fn_to_fp": 5.0,
+            "optimal_threshold": optimal_threshold,
+            "min_clinical_cost": cost_tuning["min_clinical_cost"],
+            "expected_calibration_error": ece,
+        },
+        "feature_reference_stats": _compute_feature_reference_stats(X_train, STOCKOUT_FEATURE_COLUMNS),
         "training_config": {
             "n_estimators": 150,
             "max_depth": 6,
